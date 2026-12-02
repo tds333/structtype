@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Type stubs: `Constraint.__call__` is now positional-only, matching the
+  runtime, and `__rich_repr__()` is exposed on `Serializer` and all constraint
+  types.
+
 ## 0.16.0 (2026-11-15)
 
 - **Breaking:** drop support for Python 3.10. Python 3.11 or newer is required.
