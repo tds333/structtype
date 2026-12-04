@@ -184,9 +184,6 @@ def test_ipv6_address():
     assert mi.type_info(ipaddress.IPv6Address) == mi.IPv6AddressType()
 
 
-def test_msgpack_ext():
-    pass
-
 def test_newtype():
     UserId = NewType("UserId", str)
     assert mi.type_info(UserId) == mi.StrType()

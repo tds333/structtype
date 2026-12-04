@@ -157,12 +157,14 @@ def test_codec_decode_does_not_leak_values():
         return datetime.datetime.fromtimestamp(v, datetime.timezone.utc)
 
     # Element-level codec inside a container: exercises both the container
-    # node and a codec'd element node in the TypeNode tree.
-    decoder = JSONDecoder(
-        set[Annotated[datetime.datetime, Serializer(dump=dump, load=load)]]
-    )
+    # node and a codec'd element node in the TypeNode tree. Keep the codec
+    # heap-held so its refcount is stable on free-threaded builds.
+    ser = Serializer(dump=dump, load=load)
+    _keep = [ser]
+    decoder = JSONDecoder(set[Annotated[datetime.datetime, ser]])
 
     gc.collect()
+    base = sys.getrefcount(ser)
     out = decoder.decode("[1767225600]")
     assert out == {
         datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
@@ -170,6 +172,7 @@ def test_codec_decode_does_not_leak_values():
     for _ in range(200):
         decoder.decode("[1767225600]")
     gc.collect()
+    assert sys.getrefcount(ser) == base
 
 
 def test_codec_encode_does_not_leak_values():
@@ -185,16 +188,26 @@ def test_codec_encode_does_not_leak_values():
     def load(v):
         return datetime.datetime.fromtimestamp(v, datetime.timezone.utc)
 
-    ann = Annotated[datetime.datetime, Serializer(dump=dump, load=load)]
+    # Heap-held so its refcount is stable on free-threaded builds.
+    ser = Serializer(dump=dump, load=load)
+    _keep = [ser]
+    ann = Annotated[datetime.datetime, ser]
     ns = {"__annotations__": {"d": ann}, "__module__": __name__}
     Msg = type("Msg", (structtype.Struct,), ns)
 
     msg = Msg(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
+    # The first dump/validate builds and caches the codec TypeNode, which
+    # holds one reference to `ser`. Warm that path before the baseline so the
+    # assertion catches per-call leaks, not a one-time cache.
+    buf = msg.struct_dump_json()
+    assert Msg.struct_validate_json(buf) == msg
     gc.collect()
+    base = sys.getrefcount(ser)
     for _ in range(200):
         buf = msg.struct_dump_json()
         assert Msg.struct_validate_json(buf) == msg
     gc.collect()
+    assert sys.getrefcount(ser) == base
 
 
 def test_failed_recursive_typeddict_releases_field_types():

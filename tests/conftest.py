@@ -20,8 +20,8 @@ class Rand:
     """Random source, pulled out into fixture with repr so the seed is
     displayed on failing tests"""
 
-    def __init__(self, seed=0):
-        self.seed = seed or random.randint(0, 2**32 - 1)
+    def __init__(self, seed=None):
+        self.seed = seed if seed is not None else random.randint(0, 2**32 - 1)
         self.rand = random.Random(self.seed)
 
     def __repr__(self):
@@ -53,9 +53,22 @@ class Rand:
         self.rand.shuffle(obj)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--rand-seed",
+        type=int,
+        default=None,
+        help="seed for the `rand` fixture (overrides STRUCTTYPE_RAND_SEED)",
+    )
+
+
 @pytest.fixture
-def rand():
-    yield Rand()
+def rand(request):
+    seed = request.config.getoption("rand_seed")
+    if seed is None:
+        env_seed = os.environ.get("STRUCTTYPE_RAND_SEED")
+        seed = int(env_seed) if env_seed is not None else None
+    yield Rand(seed)
 
 
 @pytest.fixture(scope="session")

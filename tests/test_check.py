@@ -9,6 +9,8 @@ import pytest
 
 from structtype import (
     UNSET,
+    BytesConstraint,
+    CollectionConstraint,
     Constraint,
     NumericConstraint,
     StrConstraint,
@@ -232,6 +234,45 @@ def test_max_length_violation():
 def test_valid_length():
     p = Named("hello")
     assert p.struct_check_types() is None
+
+
+@pytest.mark.parametrize(
+    "annotation, good, bad, expected_error",
+    [
+        (
+            Annotated[str, StrConstraint(pattern=r"^\d+$")],
+            "123",
+            "abc",
+            "Expected `str` matching regex '^\\\\d+$' - at `$.v`",
+        ),
+        (
+            Annotated[bytes, BytesConstraint(min_length=2)],
+            b"xy",
+            b"x",
+            "Expected `bytes` of length >= 2 - at `$.v`",
+        ),
+        (
+            Annotated[list[int], CollectionConstraint(max_length=1)],
+            [1],
+            [1, 2],
+            "Expected `array` of length <= 1 - at `$.v`",
+        ),
+        (
+            Annotated[datetime.datetime, TimezoneConstraint(tz=True)],
+            datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2020, 1, 1),
+            "Expected `datetime` with a timezone component - at `$.v`",
+        ),
+    ],
+)
+def test_constraint_types_checked_for_fields(
+    annotation, good, bad, expected_error
+):
+    cls = type("Ex", (Struct,), {"__annotations__": {"v": annotation}})
+    assert cls(good).struct_check_types() is None
+    with pytest.raises(ValidationError) as rec:
+        cls(bad).struct_check_types()
+    assert str(rec.value) == expected_error
 
 
 @requires_subprocess

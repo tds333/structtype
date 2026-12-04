@@ -23,6 +23,8 @@ from typing import NamedTuple, Optional, TypedDict
 from structtype import Struct
 from structtype._core import _json_decode, _json_encode
 
+from .utils import run_threads
+
 
 class Point(Struct):
     x: int
@@ -67,11 +69,7 @@ def test_concurrent_dump_json():
             result = Point(num, num).struct_dump_json()
             assert result == f'{{"x":{num},"y":{num}}}'.encode()
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([lambda num=num: worker(num) for num in range(8)])
 
 
 def test_concurrent_validate_json():
@@ -82,11 +80,7 @@ def test_concurrent_validate_json():
             result = Point.struct_validate_json(data)
             assert result == Point(1, 2)
 
-    threads = [threading.Thread(target=worker) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([worker for _ in range(8)])
 
 
 def test_concurrent_struct_info_fastpath():
@@ -140,16 +134,18 @@ def test_concurrent_dict_decode():
 
     def worker(seed):
         for i in range(2000):
-            if i % 2 == 0:
-                adapter.struct_validate_json(repeated[i % 2])
+            if i % 3 == 0:
+                result = adapter.struct_validate_json(repeated[0])
+                assert result == {"shared_key": 1}
+            elif i % 3 == 1:
+                result = adapter.struct_validate_json(repeated[1])
+                assert result == {"shared_key": 2}
             else:
-                adapter.struct_validate_json(distinct[(i + seed) % len(distinct)])
+                index = (i + seed) % len(distinct)
+                result = adapter.struct_validate_json(distinct[index])
+                assert result == {f"key{index:03d}": index}
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([lambda seed=seed: worker(seed) for seed in range(8)])
 
 
 def test_concurrent_self_referential_info_build():
@@ -164,20 +160,23 @@ def test_concurrent_self_referential_info_build():
 
     def worker():
         for _ in range(5000):
-            tree_adapter.struct_validate_json(
+            tree = tree_adapter.struct_validate_json(
                 b'{"value":1,"left":{"value":2,"left":null,"right":null},'
                 b'"right":{"value":3,"left":null,"right":null}}'
             )
-            dnode_adapter.struct_validate_json(
+            assert tree == {
+                "value": 1,
+                "left": {"value": 2, "left": None, "right": None},
+                "right": {"value": 3, "left": None, "right": None},
+            }
+            dnode = dnode_adapter.struct_validate_json(
                 b'{"value":1,"next":{"value":2,"next":null}}'
             )
-            nnode_adapter.struct_validate_json(b"[1,[2,[3]]]")
+            assert dnode == DNode(1, DNode(2))
+            nnode = nnode_adapter.struct_validate_json(b"[1,[2,[3]]]")
+            assert nnode == NNode(1, NNode(2, NNode(3)))
 
-    threads = [threading.Thread(target=worker) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([worker for _ in range(8)])
 
 
 class Color(int):
@@ -214,15 +213,13 @@ def test_concurrent_enum_cache_construction():
     def worker(seed):
         for i in range(2000):
             if (i + seed) % 2 == 0:
-                order_adapter.struct_validate_json(order_json)
+                order = order_adapter.struct_validate_json(order_json)
+                assert (order.color, order.status) == (1, 2)
             else:
-                pref_adapter.struct_validate_json(pref_json)
+                pref = pref_adapter.struct_validate_json(pref_json)
+                assert (pref.color, pref.status) == (3, 4)
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([lambda seed=seed: worker(seed) for seed in range(8)])
 
 
 def test_concurrent_class_creation_with_config():
@@ -248,11 +245,7 @@ def test_concurrent_class_creation_with_config():
                 cls = type(f"Plain{seed}_{i}", (Struct,), {})
                 assert cls.__struct_config__["frozen"] is False
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([lambda seed=seed: worker(seed) for seed in range(8)])
 
 
 def test_concurrent_nonascii_string_json_roundtrip():
@@ -264,8 +257,4 @@ def test_concurrent_nonascii_string_json_roundtrip():
             for value in values:
                 assert _json_decode(_json_encode(value), type=str) == value
 
-    threads = [threading.Thread(target=worker) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    run_threads([worker for _ in range(4)])

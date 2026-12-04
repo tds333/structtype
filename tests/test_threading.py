@@ -69,11 +69,12 @@ class RecursiveNTPeer(NamedTuple):
     back: RecursiveNT
 
 
-def completes_within(fn, timeout=5.0):
+def completes_within(fn, timeout=5.0, *, raises=None):
     """Run `fn` in a daemon thread and report whether it finished in time.
 
     A regression that reintroduces the busy-wait makes this return False
-    instead of hanging the test process forever.
+    instead of hanging the test process forever. Worker exceptions are
+    re-raised here unless `raises` names the expected exception type.
     """
     finished = threading.Event()
     caught = []
@@ -81,7 +82,7 @@ def completes_within(fn, timeout=5.0):
     def worker():
         try:
             fn()
-        except Exception as exc:  # noqa: BLE001
+        except BaseException as exc:  # noqa: BLE001
             caught.append(exc)
         finally:
             finished.set()
@@ -89,7 +90,21 @@ def completes_within(fn, timeout=5.0):
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
     thread.join(timeout)
+    if caught:
+        if raises is None:
+            raise caught[0]
+        assert isinstance(caught[0], raises)
+    elif raises is not None:
+        raise AssertionError(f"expected {raises.__name__}, no error raised")
     return finished.is_set()
+
+
+def test_completes_within_surfaces_worker_exception():
+    def boom():
+        raise ValueError("worker exploded")
+
+    with pytest.raises(ValueError, match="worker exploded"):
+        completes_within(boom)
 
 
 def test_recursive_struct_failure_does_not_hang():
@@ -97,7 +112,8 @@ def test_recursive_struct_failure_does_not_hang():
         Recursive.struct_validate_json(b"{}")
 
     assert completes_within(
-        lambda: RecursivePeer.struct_validate_json(b'{"back":{}}')
+        lambda: RecursivePeer.struct_validate_json(b'{"back":{}}'),
+        raises=RuntimeError,
     )
     with pytest.raises(RuntimeError):
         RecursivePeer.struct_validate_json(b'{"back":{}}')
@@ -110,7 +126,9 @@ def test_recursive_typeddict_failure_does_not_hang():
     with pytest.raises(TypeError):
         adapter.struct_validate_json(b"{}")
 
-    assert completes_within(lambda: peer.struct_validate_json(b'{"back":{}}'))
+    assert completes_within(
+        lambda: peer.struct_validate_json(b'{"back":{}}'), raises=RuntimeError
+    )
     with pytest.raises(RuntimeError):
         peer.struct_validate_json(b'{"back":{}}')
 
@@ -122,7 +140,9 @@ def test_recursive_dataclass_failure_does_not_hang():
     with pytest.raises(TypeError):
         adapter.struct_validate_json(b"{}")
 
-    assert completes_within(lambda: peer.struct_validate_json(b'{"back":{}}'))
+    assert completes_within(
+        lambda: peer.struct_validate_json(b'{"back":{}}'), raises=RuntimeError
+    )
     with pytest.raises(RuntimeError):
         peer.struct_validate_json(b'{"back":{}}')
 
@@ -134,7 +154,9 @@ def test_recursive_namedtuple_failure_does_not_hang():
     with pytest.raises(TypeError):
         adapter.struct_validate_json(b"[]")
 
-    assert completes_within(lambda: peer.struct_validate_json(b"[[]]"))
+    assert completes_within(
+        lambda: peer.struct_validate_json(b"[[]]"), raises=RuntimeError
+    )
     with pytest.raises(RuntimeError):
         peer.struct_validate_json(b"[[]]")
 
@@ -150,7 +172,9 @@ def test_concurrent_cached_hash_is_consistent():
     """Concurrent first-hash of a `cache_hash=True` instance must not corrupt
     the cached value or leak it (the store is an atomic compare-exchange)."""
     obj = FrozenHash(3, 4)
-    expected = hash(obj)
+    # A separate instance keeps `obj` without a warm hash cache, so the
+    # threads really race on the first hash computation.
+    expected = hash(FrozenHash(3, 4))
 
     nthreads = 8
     barrier = threading.Barrier(nthreads)

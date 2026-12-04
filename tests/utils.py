@@ -2,6 +2,7 @@ import inspect
 import subprocess
 import sys
 import textwrap
+import threading
 import types
 import uuid
 from contextlib import contextmanager
@@ -26,6 +27,37 @@ requires_threads = pytest.mark.skipif(
 py315_or_later_only = pytest.mark.skipif(
     sys.version_info < (3, 15), reason="frozendict was added in 3.15"
 )
+
+
+def run_threads(workers, *, timeout=None):
+    """Run zero-arg callables concurrently and surface worker failures here.
+
+    Python does not propagate exceptions from ``threading.Thread`` to the
+    caller, so an assertion inside a worker would otherwise be invisible to
+    pytest. Capture every worker exception under a lock and re-raise the
+    first one after all threads have been joined.
+    """
+    errors = []
+    errors_lock = threading.Lock()
+
+    def wrap(fn):
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001
+            with errors_lock:
+                errors.append(exc)
+
+    threads = [
+        threading.Thread(target=wrap, args=(fn,), daemon=True) for fn in workers
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout)
+    if errors:
+        raise errors[0]
+    if any(thread.is_alive() for thread in threads):
+        raise TimeoutError("a worker thread did not finish in time")
 
 
 def unmaterialized_str(text):

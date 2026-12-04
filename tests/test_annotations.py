@@ -3082,3 +3082,23 @@ class TestNonCustomTypeCodecs:
         # The codec (not the struct_dump protocol fallback) must fire.
         assert Msg(Box(1)).struct_dump_json() == b'{"b":[1,1]}'
         assert Msg(Box(1)).struct_dump() == {"b": [1, 1]}
+
+
+def test_stateful_user_subclass_invoked():
+    class Floor(Constraint):
+        def __init__(self):
+            self.floor = 3
+
+        def __call__(self, value):
+            if value <= self.floor:
+                raise ValueError(f"below {self.floor}")
+
+    class Ex(Struct):
+        x: Annotated[int, Floor()]
+
+    assert Ex.struct_validate_json(b'{"x":4}') == Ex(4)
+    err_msg = r"below 3 - at `\$.x`"
+    with pytest.raises(ValidationError, match=err_msg):
+        Ex.struct_validate_json(b'{"x":3}')
+    with pytest.raises(ValidationError, match=err_msg):
+        Ex.struct_validate({"x": 3})

@@ -698,6 +698,7 @@ class TestStrConstraints:
             ("", ["", "test"], []),
             ("as", ["as", "ease", "ast", "pass"], ["", "nope"]),
             ("^pre[123]*$", ["pre1", "pre123"], ["apre1", "pre1two"]),
+            (r'^a%b"c$', ['a%b"c'], ['a%bXc']),
         ],
     )
     def test_pattern(self, proto, pattern, good, bad):
@@ -714,6 +715,9 @@ class TestStrConstraints:
             with pytest.raises(structtype.ValidationError) as rec:
                 dec.decode(proto.encode(Ex(x)))
             assert str(rec.value) == err_msg
+            with pytest.raises(structtype.ValidationError) as rec_check:
+                Ex(x).struct_check_types()
+            assert str(rec_check.value) == err_msg
 
     @pytest.mark.parametrize(
         "meta, good, bad",

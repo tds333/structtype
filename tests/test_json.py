@@ -4544,3 +4544,94 @@ class TestDumpStrSubclassAndEnum:
         assert with_keys["c"] is Color.RED
         assert with_keys["d"] == {"red": 1}
         assert type(next(iter(with_keys["d"]))) is str
+
+
+def test_struct_validate_json_alias_only():
+    class Ex(Struct):
+        x: Annotated[int, structtype.Field(alias="xx")]
+
+    assert Ex.struct_validate_json(b'{"xx":1}') == Ex(1)
+    with pytest.raises(
+        structtype.ValidationError, match="missing required field `xx`"
+    ):
+        Ex.struct_validate_json(b'{"x":1}')
+    # This path currently raises a message-less ValidationError, so only the
+    # rejection itself can be pinned here.
+    with pytest.raises(structtype.ValidationError):
+        Ex.struct_validate({"x": 1}, from_attributes=True)
+
+
+@pytest.mark.parametrize("n", range(508, 517))
+def test_dump_json_escape_at_512_byte_boundary(n):
+    class Ex(Struct):
+        s: str
+
+    value = ("x" * n) + "\n" + "tail"
+    expected = b'{"s":"' + b"x" * n + b"\\n" + b'tail"}'
+    buf = Ex(value).struct_dump_json()
+    assert buf == expected
+    assert Ex.struct_validate_json(buf) == Ex(value)
+
+
+def test_validate_json_large_string_with_early_escape():
+    class Ex(Struct):
+        s: str
+
+    value = "\n" + "x" * 40_000
+    payload = b'{"s":"\\n' + b"x" * 40_000 + b'"}'
+    assert Ex.struct_validate_json(payload).s == value
+
+    class Nested(Struct):
+        xs: list[str]
+
+    nested_payload = b'{"xs":["\\n' + b"x" * 40_000 + b'"]}'
+    assert Nested.struct_validate_json(nested_payload) == Nested([value])
+
+
+@pytest.mark.parametrize("typ", [None, bool, int, float, str, list, dict, tuple])
+def test_decoder_rejects_serializer_on_none_and_native_types(typ):
+    with pytest.raises(TypeError, match="can not be"):
+        JSONDecoder(Annotated[typ, Serializer(load=lambda v: v)])
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        structtype.BytesConstraint(min_length=1),
+        structtype.CollectionConstraint(min_length=1),
+    ],
+)
+def test_decoder_rejects_misapplied_constraints(constraint):
+    with pytest.raises(TypeError, match="min_length"):
+        JSONDecoder(Annotated[int, constraint])
+
+
+def test_struct_dump_json_sort_keys_nested():
+    class Ex(Struct):
+        d: Annotated[dict[str, int], structtype.Field(alias="dd")]
+        a: int
+
+    assert Ex({"z": 1, "a": 2}, 3).struct_dump_json(sort_keys=True) == (
+        b'{"dd":{"a":2,"z":1},"a":3}'
+    )
+
+
+def test_duplicate_json_keys_last_wins():
+    class Ex(Struct):
+        x: int
+
+    assert Ex.struct_validate_json(b'{"x":1,"x":2}') == Ex(2)
+
+
+def test_duplicate_tag_keys_repeated_valid_and_invalid_rejected():
+    class Tagged(Struct):
+        struct_config = StructConfig(tag="type")
+        x: int
+
+    # Two distinct tag values do not reveal an ordering rule: either order is
+    # rejected when one value is invalid. Pin only the observable contract.
+    assert Tagged.struct_validate_json(
+        b'{"type":"type","type":"type","x":1}'
+    ) == Tagged(1)
+    with pytest.raises(structtype.ValidationError, match="Invalid value 'Other'"):
+        Tagged.struct_validate_json(b'{"type":"type","type":"Other","x":1}')

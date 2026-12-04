@@ -22525,6 +22525,48 @@ error_inst:
     return NULL;
 }
 
+/* Build the lookup set for `null_values`, rejecting any non-string item.
+ * A single string/bytes is rejected earlier with a dedicated message so the
+ * common mistake is not mistaken for an iterable of characters. */
+static PyObject *
+ms_null_values_to_set(PyObject *null_values) {
+    PyObject *set = PySet_New(NULL);
+    if (set == NULL) return NULL;
+    PyObject *iter = PyObject_GetIter(null_values);
+    if (iter == NULL) {
+        Py_DECREF(set);
+        return NULL;
+    }
+    PyObject *item;
+    while ((item = PyIter_Next(iter)) != NULL) {
+        if (!PyUnicode_Check(item)) {
+            PyErr_Format(
+                PyExc_TypeError,
+                "null_values must be a sequence of strings, found an item of "
+                "type `%R`",
+                (PyObject *)Py_TYPE(item)
+            );
+            Py_DECREF(item);
+            Py_DECREF(iter);
+            Py_DECREF(set);
+            return NULL;
+        }
+        int r = PySet_Add(set, item);
+        Py_DECREF(item);
+        if (r < 0) {
+            Py_DECREF(iter);
+            Py_DECREF(set);
+            return NULL;
+        }
+    }
+    Py_DECREF(iter);
+    if (PyErr_Occurred()) {
+        Py_DECREF(set);
+        return NULL;
+    }
+    return set;
+}
+
 static PyObject *
 Struct_validate_csv(
     PyObject *cls, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
@@ -22567,7 +22609,7 @@ Struct_validate_csv(
                 "null_values must be a sequence of strings, not a single string"
             );
         }
-        nv = PySet_New(null_values);
+        nv = ms_null_values_to_set(null_values);
         if (nv == NULL) return NULL;
     }
 

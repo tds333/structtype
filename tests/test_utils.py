@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import sys
+import threading
 from typing import Generic, TypeVar
 
 import pytest
 
 from structtype._utils import _is_typeddict, get_class_annotations, resolve_annotations_dict
 
-from .utils import temp_module
+from .conftest import Rand
+from .utils import run_threads, temp_module
 
 T = TypeVar("T")
 S = TypeVar("S")
@@ -292,3 +294,40 @@ class TestResolveAnnotationsDict:
 
 def test_is_typeddict_non_type():
     assert _is_typeddict(1) is False
+
+
+def test_run_threads_surfaces_worker_exception():
+    def worker():
+        raise ValueError("worker failed")
+
+    with pytest.raises(ValueError, match="worker failed"):
+        run_threads([worker])
+
+
+def test_rand_seed_zero_is_preserved():
+    assert Rand(0).seed == 0
+
+
+def test_run_threads_reports_timeout():
+    finished = threading.Event()
+
+    def worker():
+        finished.wait(5)
+
+    with pytest.raises(TimeoutError, match="did not finish"):
+        run_threads([worker], timeout=0.01)
+    finished.set()
+
+
+def test_run_threads_prefers_worker_error_over_timeout():
+    release = threading.Event()
+
+    def hang():
+        release.wait(5)
+
+    def boom():
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        run_threads([hang, boom], timeout=0.05)
+    release.set()

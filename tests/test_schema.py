@@ -60,10 +60,6 @@ def test_any():
     assert make_schema(Any) == {}
 
 
-def test_msgpack_ext():
-    pass
-
-
 def test_custom():
     with pytest.raises(TypeError, match="Generating JSON schema for custom types"):
         assert make_schema(complex)
@@ -1930,9 +1926,28 @@ class _ColorWithDoc(enum.Enum):
 
 def test_enum_no_doc_no_description():
     s = make_schema(_ColorNoDoc)
-    assert "description" not in s
+    assert "description" not in s["$defs"]["_ColorNoDoc"]
 
 
 def test_enum_with_doc_has_description():
     s = make_schema(_ColorWithDoc)
     assert s["$defs"]["_ColorWithDoc"].get("description") == "Custom color enum."
+
+
+def test_schema_uses_alias_not_python_name():
+    class Aliased(structtype.Struct):
+        x: Annotated[int, Field(alias="xx")]
+
+    class Renamed(structtype.Struct):
+        struct_config = StructConfig(rename="upper")
+        y: int
+
+    for cls, alias, python_name in (
+        (Aliased, "xx", "x"),
+        (Renamed, "Y", "y"),
+    ):
+        definition = make_schema(cls)["$defs"][cls.__name__]
+        assert alias in definition["properties"]
+        assert alias in definition["required"]
+        assert python_name not in definition["properties"]
+        assert python_name not in definition["required"]

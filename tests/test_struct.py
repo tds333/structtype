@@ -936,7 +936,7 @@ def test_struct_empty_mutable_defaults_work(default):
         value: object = default
 
     x = Test().value
-    x == default
+    assert x == default
     assert x is not default
 
 
@@ -2240,7 +2240,7 @@ class TestRename:
                 aa2: int
                 ab1: int
 
-    def test_rename_mapping(self):
+    def test_rename_mapping_renames_keyword_like_field(self):
         class Test(Struct):
             struct_config = StructConfig(rename={"from_": "from"})
             from_: str
@@ -2600,7 +2600,7 @@ class TestInspectFields:
             structtype._inspect.FieldInfo("x", "x", str),
             structtype._inspect.FieldInfo("y", "y", int),
         )
-        assert structtype.fields(Example[str])
+        assert structtype.fields(Example[str]) == sol
 
 
 class TestClassVar:
@@ -2924,3 +2924,15 @@ class TestIterProtocol:
 
         p = Example(a=1, b="x")
         assert list(p) == [("a", 1), ("b", "x")]
+
+
+def test_mapping_protocol_uses_python_names_with_rename():
+    class Ex(Struct):
+        struct_config = StructConfig(rename="upper")
+        field_a: int = 1
+
+    obj = Ex()
+    assert dict(obj) == {"field_a": 1}
+    assert list(obj) == [("field_a", 1)]
+    assert list(iter(obj)) == [("field_a", 1)]
+    assert obj.struct_dump() == {"FIELD_A": 1}

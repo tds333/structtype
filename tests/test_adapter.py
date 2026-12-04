@@ -78,7 +78,7 @@ def test_adapter_rejects_constraint_on_optional_through_newtype():
 
 def test_adapter_rejects_constraint_on_optional_through_type_alias():
     if sys.version_info < (3, 12):
-        return
+        pytest.skip("TypeAliasType requires Python 3.12+")
     from typing import TypeAliasType
 
     T = TypeAliasType("T", Annotated[int | None, NumericConstraint(ge=0)])
@@ -88,7 +88,7 @@ def test_adapter_rejects_constraint_on_optional_through_type_alias():
 
 def test_adapter_validates_constraint_through_type_alias():
     if sys.version_info < (3, 12):
-        return
+        pytest.skip("TypeAliasType requires Python 3.12+")
     from typing import TypeAliasType
 
     T = TypeAliasType("T", Annotated[int, NumericConstraint(ge=0)])
@@ -139,7 +139,7 @@ def test_adapter_generic_typeddict_subclass_keeps_type_argument():
 
 def test_adapter_pep695_typeddict_subclass_resolves_type_argument():
     if sys.version_info < (3, 12):
-        return
+        pytest.skip("TypeAliasType requires Python 3.12+")
     source = """
     from __future__ import annotations
     from typing import TypedDict
@@ -403,8 +403,17 @@ def test_json_schema_constrained():
 
 
 def test_json_schema_ref_template():
-    result = structtype.json_schema(int, ref_template="#/components/{name}")
-    assert result == {"type": "integer"}
+    class Inner(Struct):
+        x: int
+
+    class Outer(Struct):
+        inner: Inner
+
+    result = structtype.json_schema(Outer, ref_template="#/components/{name}")
+    assert result["$ref"] == "#/components/Outer"
+    assert result["$defs"]["Outer"]["properties"]["inner"] == {
+        "$ref": "#/components/Inner"
+    }
 
 
 def test_roundtrip_json():
@@ -538,7 +547,7 @@ def test_adapter_rejects_final_wrapped_codec():
 
 def test_adapter_rejects_type_alias_wrapped_codec():
     if sys.version_info < (3, 12):
-        return
+        pytest.skip("TypeAliasType requires Python 3.12+")
     from typing import TypeAliasType
 
     def dump(c):
@@ -925,3 +934,46 @@ class TestDictDuckMapping:
 
         with pytest.raises(TypeError, match="not callable"):
             StructAdapter(dict).struct_validate(BadMapping())
+
+
+def test_adapter_from_attributes_non_dict():
+    class Ex(Struct):
+        x: Annotated[int, Field(alias="xx")]
+
+    adapter = StructAdapter(Ex)
+
+    class AliasOnly:
+        xx = 4
+
+    class PythonNameOnly:
+        x = 5
+
+    class Both:
+        x = 6
+        xx = 7
+
+    assert adapter.struct_validate(AliasOnly(), from_attributes=True) == Ex(4)
+    assert adapter.struct_validate(PythonNameOnly(), from_attributes=True) == Ex(5)
+    # For non-dict objects the Python field name is tried first and wins.
+    assert adapter.struct_validate(Both(), from_attributes=True) == Ex(6)
+    assert adapter.struct_validate({"xx": 1}, from_attributes=True) == Ex(1)
+    with pytest.raises(ValidationError, match="missing required field `xx`"):
+        adapter.struct_validate({"x": 1}, from_attributes=True)
+
+    class Two(Struct):
+        a: Annotated[int, Field(alias="aa")]
+        b: Annotated[int, Field(alias="bb")]
+
+    class AllAliases:
+        aa = 1
+        bb = 2
+
+    class MixedFirstAlias:
+        aa = 1
+        b = 2
+
+    two = StructAdapter(Two)
+    assert two.struct_validate(AllAliases(), from_attributes=True) == Two(1, 2)
+    # The first match locks in one naming scheme for all remaining fields.
+    with pytest.raises(ValidationError, match="missing required field `bb`"):
+        two.struct_validate(MixedFirstAlias(), from_attributes=True)

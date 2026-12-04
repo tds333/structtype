@@ -434,3 +434,43 @@ def test_csv_object_form_tag_ignored():
 
     assert Get("my key").struct_dump_csv() == ["my key"]
     assert _one(Get, "my key\n") == Get("my key")
+
+
+class NullRow(st.Struct):
+    name: str | None = None
+    count: int = 0
+
+
+def test_validate_csv_null_values_multiple():
+    null_values = ("NA", "N/A", "-")
+    for token in null_values:
+        assert NullRow.struct_validate_csv(
+            [token, "1"], null_values=null_values
+        ) == NullRow(None, 1)
+
+
+def test_validate_csv_null_values_non_string_item_errors():
+    with pytest.raises(
+        TypeError, match="sequence of strings, found an item of type"
+    ):
+        NullRow.struct_validate_csv(["1", "1"], null_values=(1,))
+
+
+def test_validate_csv_null_values_accepts_generator():
+    tokens = (token for token in ("NA", "N/A"))
+    assert NullRow.struct_validate_csv(
+        ["NA", "1"], null_values=tokens
+    ) == NullRow(None, 1)
+
+
+def test_validate_csv_null_values_required_field():
+    class Required(st.Struct):
+        v: int
+
+    with pytest.raises(st.ValidationError, match="Expected `int`, got `null`"):
+        Required.struct_validate_csv(["N/A"], null_values=("N/A",))
+
+
+def test_validate_csv_unknown_kwarg_errors():
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        NullRow.struct_validate_csv(["x", "1"], bogus=True)
