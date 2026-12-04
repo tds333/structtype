@@ -9,7 +9,7 @@ import pytest
 from structtype._utils import _is_typeddict, get_class_annotations, resolve_annotations_dict
 
 from .conftest import Rand
-from .utils import run_threads, temp_module
+from .utils import requires_threads, run_threads, temp_module
 
 T = TypeVar("T")
 S = TypeVar("S")
@@ -296,6 +296,7 @@ def test_is_typeddict_non_type():
     assert _is_typeddict(1) is False
 
 
+@requires_threads
 def test_run_threads_surfaces_worker_exception():
     def worker():
         raise ValueError("worker failed")
@@ -308,6 +309,7 @@ def test_rand_seed_zero_is_preserved():
     assert Rand(0).seed == 0
 
 
+@requires_threads
 def test_run_threads_reports_timeout():
     finished = threading.Event()
 
@@ -319,6 +321,7 @@ def test_run_threads_reports_timeout():
     finished.set()
 
 
+@requires_threads
 def test_run_threads_prefers_worker_error_over_timeout():
     release = threading.Event()
 
