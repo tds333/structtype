@@ -13083,7 +13083,8 @@ ms_decode_pyint(PyObject *obj, TypeNode *type, PathNode *path) {
 
 static MS_NOINLINE PyObject *
 ms_decode_bigint(const char *buf, Py_ssize_t size, TypeNode *type, PathNode *path) {
-    if (size > 4300) goto out_of_range;
+    /* CPython counts digits only; `size` may include a leading '-'. */
+    if (size - (size > 0 && buf[0] == '-') > 4300) goto out_of_range;
     /* CPython int parsing routine requires NULL terminated buffer */
     char *temp = (char *)PyMem_Malloc(size + 1);
     if (temp == NULL) {
@@ -13515,7 +13516,12 @@ time_round_up_micros(
                 *minute = 0;
                 ++*hour;
                 if (*hour == 24) {
-                    *hour = 0;
+                    /* `time` has no date to carry into; clamp instead of
+                     * silently jumping back to midnight. */
+                    *hour = 23;
+                    *minute = 59;
+                    *second = 59;
+                    *microsecond = 999999;
                 }
             }
         }
@@ -13665,7 +13671,7 @@ ms_encode_time_parts(
     }
 
     if (tzinfo != Py_None) {
-        int32_t offset_days = 0, offset_secs = 0;
+        int32_t offset_days = 0, offset_secs = 0, offset_micros = 0;
 
         if (tzinfo != PyDateTime_TimeZone_UTC) {
             PyObject *offset = PyObject_CallMethodOneArg(
@@ -13677,6 +13683,7 @@ ms_encode_time_parts(
             else if (PyDelta_Check(offset)) {
                 offset_days = PyDateTime_DELTA_GET_DAYS(offset);
                 offset_secs = PyDateTime_DELTA_GET_SECONDS(offset);
+                offset_micros = PyDateTime_DELTA_GET_MICROSECONDS(offset);
                 Py_DECREF(offset);
             }
             else if (offset == Py_None) {
@@ -13691,6 +13698,19 @@ ms_encode_time_parts(
                 Py_DECREF(offset);
                 return -1;
             }
+        }
+        /* Python requires offsets strictly between -24h and +24h. A custom
+         * tzinfo may violate that; reject rather than mis-encode it. */
+        if (MS_UNLIKELY(
+            (offset_days > 0) ||
+            (offset_days < -1) ||
+            (offset_days == -1 && offset_secs == 0 && offset_micros == 0)
+        )) {
+            PyErr_SetString(
+                mod->SerializationError,
+                "timezone offset must be strictly between -24 and 24 hours"
+            );
+            return -1;
         }
         if (MS_LIKELY(offset_secs == 0)) {
             *p++ = 'Z';
@@ -13947,12 +13967,12 @@ ms_decode_datetime_from_float(
     )) {
         return ms_error_with_path("Timestamp is out of range %U", path);
     }
-    int64_t secs = (int64_t)trunc(timestamp);
-    int32_t nanos = (int32_t)(1000000000 * (timestamp - secs));
-    if (nanos && timestamp < 0) {
-        secs--;
-        nanos += 1000000000;
-    }
+    /* Use floor so negative timestamps keep a non-negative fractional part;
+     * trunc() rounds toward zero and can land 1 ns below the correct value,
+     * flipping the half-microsecond rounding. */
+    double secs_floor = floor(timestamp);
+    int64_t secs = (int64_t)secs_floor;
+    int32_t nanos = (int32_t)(1000000000 * (timestamp - secs_floor));
     return datetime_from_epoch(secs, nanos, type, path);
 }
 
@@ -14294,7 +14314,9 @@ ms_decode_timedelta(
 
         uint32_t scale;
         bool has_frac = false;
-        uint64_t x = 0, frac_num = 0, frac_den = 10;
+        uint64_t x = 0, frac_num = 0;
+        uint64_t frac_tail = 0, frac_tail_den = 1;
+        int frac_digits = 0;
 
         /* Read integral part */
         if (!is_digit(*p)) goto invalid;
@@ -14316,22 +14338,30 @@ ms_decode_timedelta(
             if (p == end) goto invalid;
             if (!is_digit(*p)) goto invalid;
             frac_num = *p - '0';
+            frac_digits = 1;
             p++;
 
-            /* Parse up to 10 more decimal digits.
-             *
-             * Since the largest unit we support is days, and python's
-             * timedelta has microsecond precision, only 11 decimal digits need
-             * to be read. Any further precision will have no effect on the
-             * output. */
-            for (int i = 0; i < 10; i++) {
+            /* Parse up to 12 decimal digits (the first digit above plus 11
+             * here). For the largest unit (days), 1e-12 of a day is about
+             * 0.0864 µs, so those digits decide microsecond rounding. */
+            for (int i = 0; i < 11; i++) {
                 if (p == end) goto invalid;  /* missing unit */
                 if (!is_digit(*p)) goto parse_unit;
                 frac_num = frac_num * 10 + (uint64_t)(*p - '0');
-                frac_den *= 10;
+                frac_digits++;
                 p++;
             }
-            /* Remaining digits won't have any effect on output, skip them */
+            /* Read a few more digits for the sub-microsecond tail; anything
+             * beyond this cannot move the result across a half-microsecond
+             * boundary. */
+            for (int i = 0; i < 9; i++) {
+                if (p == end) goto invalid;  /* missing unit */
+                if (!is_digit(*p)) goto parse_unit;
+                frac_tail = frac_tail * 10 + (*p - '0');
+                frac_tail_den *= 10;
+                p++;
+            }
+            /* Skip any remaining digits; the tail is already precise enough */
             while (true) {
                 if (p == end) goto invalid;  /* missing unit */
                 if (!is_digit(*p)) goto parse_unit;
@@ -14340,6 +14370,15 @@ ms_decode_timedelta(
         }
 
     parse_unit:
+        /* Scale the parsed fraction to a fixed 1e12 denominator */
+        if (has_frac && frac_digits < 12) {
+            static const uint64_t pow10[] = {
+                1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL,
+                1000000ULL, 10000000ULL, 100000000ULL, 1000000000ULL,
+                10000000000ULL, 100000000000ULL, 1000000000000ULL,
+            };
+            frac_num *= pow10[12 - frac_digits];
+        }
 
         switch (*p++) {
             case 'D':
@@ -14387,10 +14426,29 @@ ms_decode_timedelta(
         seconds += scale * x;
 
         if (has_frac) {
-            /* Apply fractional part */
-            frac_num *= scale;
-            int64_t extra_secs = (int64_t)(frac_num / frac_den);
-            int extra_micros = (int)DIV_ROUND_CLOSEST(1000000 * (frac_num - (extra_secs * frac_den)), frac_den);
+            /* Apply fractional part. `frac_num` has a denominator of 1e12 of
+             * one unit, so `frac_num * scale / 1e6` is the duration in
+             * microseconds. Round to nearest; `frac_tail` adds the remaining
+             * sub-microsecond digits so exact halves round up. */
+            uint64_t scaled = frac_num * scale;
+            uint64_t total_us = scaled / 1000000;
+            uint32_t rem = (uint32_t)(scaled % 1000000);
+            if (frac_tail_den > 1) {
+                uint64_t tail_scaled = frac_tail * scale;
+                rem += (uint32_t)(tail_scaled / frac_tail_den);
+                if (rem == 500000 && tail_scaled % frac_tail_den != 0) {
+                    rem = 500001; /* just above half a microsecond */
+                }
+            }
+            if (rem >= 1000000) {
+                rem -= 1000000;
+                total_us++;
+            }
+            if (rem >= 500000) {
+                total_us++;
+            }
+            int64_t extra_secs = (int64_t)(total_us / 1000000);
+            int extra_micros = (int)(total_us % 1000000);
             micros += extra_micros;
             if (micros >= 1000000) {
                 extra_secs++;
@@ -14488,17 +14546,48 @@ ms_uuid_to_16_bytes(StructspecState *mod, PyObject *obj, unsigned char *buf) {
         return -1;
     }
 #if PY313_PLUS
-    int out = (int)PyLong_AsNativeBytes(
+    Py_ssize_t out = PyLong_AsNativeBytes(
         int128,
         buf,
         16,
-        Py_ASNATIVEBYTES_BIG_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER
+        Py_ASNATIVEBYTES_BIG_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER |
+        Py_ASNATIVEBYTES_REJECT_NEGATIVE
     );
+    if (MS_UNLIKELY(out < 0)) {
+        /* Negative or out-of-range values raise ValueError/OverflowError;
+         * normalize them to this library's encoding error. */
+        PyErr_Clear();
+        PyErr_SetString(
+            mod->SerializationError,
+            "uuid.int is out of range for a 16-byte UUID"
+        );
+        Py_DECREF(int128);
+        return -1;
+    }
+    if (MS_UNLIKELY(out > 16)) {
+        PyErr_SetString(
+            mod->SerializationError,
+            "uuid.int is out of range for a 16-byte UUID"
+        );
+        Py_DECREF(int128);
+        return -1;
+    }
 #else
     int out = _PyLong_AsByteArray((PyLongObject *)int128, buf, 16, 0, 0);
+    if (MS_UNLIKELY(out < 0)) {
+        if (PyErr_ExceptionMatches(PyExc_OverflowError)) {
+            PyErr_Clear();
+            PyErr_SetString(
+                mod->SerializationError,
+                "uuid.int is out of range for a 16-byte UUID"
+            );
+        }
+        Py_DECREF(int128);
+        return -1;
+    }
 #endif
     Py_DECREF(int128);
-    return out;
+    return 0;
 }
 
 static PyObject *

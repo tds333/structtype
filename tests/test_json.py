@@ -4693,3 +4693,75 @@ def test_duplicate_tag_keys_repeated_valid_and_invalid_rejected():
     ) == Tagged(1)
     with pytest.raises(structtype.ValidationError, match="Invalid value 'Other'"):
         Tagged.struct_validate_json(b'{"type":"type","type":"Other","x":1}')
+
+
+class TestRoundingAndEncodingContract:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("P0.9999999999999D", datetime.timedelta(days=1)),
+            ("P0.000000001005D", datetime.timedelta(microseconds=87)),
+            ("PT0.000000000139H", datetime.timedelta(microseconds=1)),
+            ("-P0.000000001005D", datetime.timedelta(microseconds=-87)),
+            ("P1.9999999999999D", datetime.timedelta(days=2)),
+        ],
+    )
+    def test_timedelta_fraction_rounds(self, text, expected):
+        assert (
+            _json_decode(json.dumps(text).encode(), type=datetime.timedelta)
+            == expected
+        )
+
+    def test_negative_float_timestamp_matches_python(self):
+        ts = -0.8983375002074471
+        assert _json_decode(
+            str(ts).encode(), type=datetime.datetime, strict=False
+        ) == datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
+
+    @pytest.mark.parametrize("text", ["23:59:59.9999995", "23:59:59.9999999"])
+    def test_time_rounding_clamps_at_end_of_day(self, text):
+        assert _json_decode(
+            json.dumps(text).encode(), type=datetime.time
+        ) == datetime.time(23, 59, 59, 999999)
+
+    def test_4300_digit_negative_int_accepted(self):
+        digits = "1" * 4300
+        assert _json_decode(("-" + digits).encode(), type=int) == int("-" + digits)
+
+    def test_4301_digit_negative_int_rejected(self):
+        with pytest.raises(structtype.ValidationError, match="out of range"):
+            _json_decode(("-" + "1" * 4301).encode(), type=int)
+
+    def test_uuid_subclass_out_of_range_int_rejected(self):
+        class BigUUID(uuid.UUID):
+            @property
+            def int(self):
+                return 2**200
+
+        class NegUUID(uuid.UUID):
+            @property
+            def int(self):
+                return -1
+
+        class Msg(Struct):
+            v: uuid.UUID
+
+        with pytest.raises(structtype.SerializationError, match="uuid.int"):
+            Msg(BigUUID.__new__(BigUUID)).struct_dump_json()
+        with pytest.raises(structtype.SerializationError, match="uuid.int"):
+            Msg(NegUUID.__new__(NegUUID)).struct_dump_json()
+
+    def test_timezone_offset_out_of_range_rejected(self):
+        class OneDayTZ(datetime.tzinfo):
+            def utcoffset(self, dt):
+                return datetime.timedelta(days=1)
+
+            def dst(self, dt):
+                return None
+
+        class Msg(Struct):
+            v: datetime.datetime
+
+        dt = datetime.datetime(2020, 1, 1, tzinfo=OneDayTZ())
+        with pytest.raises(structtype.SerializationError, match="timezone offset"):
+            Msg(dt).struct_dump_json()

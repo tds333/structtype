@@ -25,6 +25,19 @@
   The default remains to ignore extra cells.
 - The array-like "at most length" error now counts the tag cell and reports the
   actual length: `Expected \`array\` of at most length N, got M`.
+- Fix ISO 8601 `datetime.timedelta` decoding to round fractional seconds to the
+  nearest microsecond instead of truncating (`P0.000000001005D` is now 87 µs,
+  `P0.9999999999999D` is now one day).
+- Fix negative float epoch timestamps being off by 1 µs: the fractional part is
+  now floored, matching `datetime.datetime.fromtimestamp()`.
+- `datetime.time` values that round past midnight now clamp at
+  `23:59:59.999999` instead of silently wrapping to `00:00:00`.
+- Accept 4300-digit negative integers; the sign no longer counts against
+  CPython's digit limit (positive values were already accepted).
+- Encoding a `uuid.UUID` subclass whose `int` is negative or wider than 128 bits
+  now raises `SerializationError` instead of silently truncating it.
+- Encoding a datetime or time whose `tzinfo` offset is not strictly between
+  -24 and +24 hours now raises `SerializationError` instead of emitting `Z`.
 
 ## 0.16.0 (2026-11-15)
 
