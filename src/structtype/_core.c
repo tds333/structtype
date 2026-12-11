@@ -2413,6 +2413,8 @@ PyDoc_STRVAR(Validator__doc__,
 "    type during decoding/validation. It is positional-only and stored\n"
 "    privately as ``_fn``. The return value is used as the decoded value.\n"
 "When omitted, the validator is a no-op and returns the value unchanged.\n"
+"The type may be subclassed; an overridden ``__call__`` is used during\n"
+"decoding.\n"
 );
 PyDoc_STRVAR(Serializer__doc__,
 "An encode-time conversion hook.\n"
@@ -2424,6 +2426,8 @@ PyDoc_STRVAR(Serializer__doc__,
 "    encoding. It is positional-only and stored privately as ``_fn``. The\n"
 "    return value is used as the encoded value.\n"
 "When omitted, the serializer is a no-op and returns the value unchanged.\n"
+"The type may be subclassed; an overridden ``__call__`` is used during\n"
+"encoding.\n"
 );
 
 static PyObject *
