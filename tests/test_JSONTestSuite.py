@@ -330,6 +330,6 @@ def test_valid(case):
 
 @pytest.mark.parametrize("case", invalid_cases, ids=itertools.count())
 def test_invalid(case):
-    expected_errors = (structtype.DecodeError, UnicodeDecodeError, RecursionError)
+    expected_errors = (structtype.ValidationError, UnicodeDecodeError, RecursionError)
     with pytest.raises(expected_errors):
         _json_decode(case)

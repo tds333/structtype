@@ -2307,7 +2307,7 @@ class TestNativeSubclassCodecs:
         # no native fallback for custom-classified subclasses
         with pytest.raises(structtype.ValidationError):
             NoCodec.struct_validate_json(b'{"when": "2020-01-01T00:00:00"}')
-        with pytest.raises(TypeError):
+        with pytest.raises(structtype.SerializationError):
             NoCodec(Plain(2020, 1, 1)).struct_dump_json()
 
         # protocol methods make it work without any annotation

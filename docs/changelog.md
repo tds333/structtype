@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking:** exception taxonomy is now two `ValueError` subclasses:
+  `ValidationError` for all decoding/validation failures (including malformed
+  JSON) and `SerializationError` for encoding failures. `DecodeError` and
+  `EncodeError` were removed.
 - Type stubs: `Constraint.__call__` is now positional-only, matching the
   runtime, and `__rich_repr__()` is exposed on `Serializer` and all constraint
   types.

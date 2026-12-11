@@ -138,7 +138,7 @@ Some types can't implement the protocol. This includes builtins like
 - A ``dump``-only serializer controls encoding; decoding falls back to the
   protocol (if the type implements one), or fails with a ``ValidationError``.
 - A ``load``-only serializer controls decoding; encoding falls back to the
-  protocol, or fails with a ``TypeError``.
+  protocol, or fails with a ``SerializationError``.
 
 Serializers are per-field. Different fields may use different Serializers for
 the same type, and a field's Serializer applies wherever the annotated type

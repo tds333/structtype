@@ -1269,8 +1269,9 @@ raise if required).
 
 Only **flat scalar** fields are supported. Nested ``Struct`` values and
 ``list`` / ``tuple`` / ``dict`` / ``set`` cells are rejected: a
-``ValidationError`` on decode, and a ``TypeError`` on dump. On dump, ``None``
-becomes an empty cell, ``True`` / ``False`` become ``true`` / ``false``,
+``ValidationError`` on decode, and a ``SerializationError`` on dump. On dump,
+``None`` becomes an empty cell, ``True`` / ``False`` become ``true`` /
+``false``,
 ``bytes`` become base64 strings, ``Enum`` members use their value, and the
 ``datetime`` family, ``uuid.UUID``, ``decimal.Decimal``, ``pathlib.Path``, and
 the ``ipaddress`` family use their standard string forms.

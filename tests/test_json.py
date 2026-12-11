@@ -116,7 +116,7 @@ class TestEncodeFunction:
         assert _json_encode(1) == b"1"
 
     def test_encode_error(self):
-        with pytest.raises(TypeError):
+        with pytest.raises(structtype.SerializationError):
             _json_encode(object())
 
     def test_encode_large_object(self):
@@ -129,7 +129,8 @@ class TestEncodeFunction:
             pass
 
         with pytest.raises(
-            TypeError, match="Encoding objects of type Foo is unsupported"
+            structtype.SerializationError,
+            match="Encoding objects of type Foo is unsupported",
         ):
             _json_encode(Foo())
 
@@ -184,7 +185,8 @@ class TestEncoderMisc:
             pass
 
         with pytest.raises(
-            TypeError, match="Encoding objects of type Foo is unsupported"
+            structtype.SerializationError,
+            match="Encoding objects of type Foo is unsupported",
         ):
             enc = JSONEncoder()
             enc.encode(Foo())
@@ -197,7 +199,7 @@ class TestDecodeFunction:
     def test_decode_from_str(self):
         assert _json_decode("[1, 2, 3]") == [1, 2, 3]
 
-        with pytest.raises(structtype.DecodeError, match="truncated"):
+        with pytest.raises(structtype.ValidationError, match="truncated"):
             assert _json_decode("[1, 2, 3")
 
     def test_decode_type_keyword(self):
@@ -255,7 +257,7 @@ class TestDecodeFunction:
             _json_decode(buf, type=list[int], extra=1)
 
     def test_decode_with_trailing_characters_errors(self):
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             _json_decode(b'[1, 2, 3]"trailing"')
 
 
@@ -264,7 +266,7 @@ class TestDecoderMisc:
         dec = JSONDecoder()
         assert dec.decode("[1, 2, 3]") == [1, 2, 3]
 
-        with pytest.raises(structtype.DecodeError, match="truncated"):
+        with pytest.raises(structtype.ValidationError, match="truncated"):
             assert dec.decode("[1, 2, 3")
 
     def test_decoder_type_attribute(self):
@@ -286,7 +288,7 @@ class TestDecoderMisc:
     def test_decode_with_trailing_characters_errors(self):
         dec = JSONDecoder()
 
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             dec.decode(b'[1, 2, 3]"trailing"')
 
     def test_decoder_rejects_float_hook(self):
@@ -304,7 +306,7 @@ class TestBoolAndNone:
 
     @pytest.mark.parametrize("s", [b"nul", b"nulll", b"nuul", b"nulp"])
     def test_decode_none_malformed(self, s):
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             _json_decode(s)
 
     def test_decode_none_typed(self):
@@ -322,7 +324,7 @@ class TestBoolAndNone:
 
     @pytest.mark.parametrize("s", [b"tru", b"truee", b"trru", b"trup"])
     def test_decode_true_malformed(self, s):
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             _json_decode(s)
 
     def test_encode_false(self):
@@ -334,7 +336,7 @@ class TestBoolAndNone:
 
     @pytest.mark.parametrize("s", [b"fals", b"falsee", b"faase", b"falsp"])
     def test_decode_false_malformed(self, s):
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             _json_decode(s)
 
     def test_decode_bool_typed(self):
@@ -435,18 +437,18 @@ class TestStrings:
         ],
     )
     def test_decode_str_malformed_escapes(self, s, error):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s)
 
     def test_decode_str_invalid_byte(self):
-        with pytest.raises(structtype.DecodeError, match="invalid character"):
+        with pytest.raises(structtype.ValidationError, match="invalid character"):
             _json_decode(b'"123 \x00 456"')
 
-        with pytest.raises(structtype.DecodeError, match="invalid character"):
+        with pytest.raises(structtype.ValidationError, match="invalid character"):
             _json_decode(b'"123 \x01 456"')
 
     def test_decode_str_missing_closing_quote(self):
-        with pytest.raises(structtype.DecodeError, match="truncated"):
+        with pytest.raises(structtype.ValidationError, match="truncated"):
             _json_decode(b'"test')
 
     @pytest.mark.parametrize("length", range(10))
@@ -468,7 +470,7 @@ class TestStrings:
 
         left, _, right = buf.rpartition(b'"')
         buf2 = left + b'\x01"' + right
-        with pytest.raises(structtype.DecodeError, match="invalid character"):
+        with pytest.raises(structtype.ValidationError, match="invalid character"):
             _json_decode(buf2)
 
         # Test str skipping
@@ -499,7 +501,7 @@ class TestStrings:
                 assert _json_decode(buf) == s
             for control in (b"\x01", b"\x1f", b"\x00"):
                 raw = base.encode()[:i] + control + base.encode()[i + 1 :]
-                with pytest.raises(structtype.DecodeError, match="invalid character"):
+                with pytest.raises(structtype.ValidationError, match="invalid character"):
                     _json_decode(b'"' + raw + b'"')
 
     @pytest.mark.parametrize("length", [7, 8, 9, 15, 16, 17, 31, 32, 33])
@@ -1083,7 +1085,7 @@ class TestIntegers:
 
     @pytest.mark.parametrize("s", [b"- 123", b"-n123", b"1 2", b"12n3", b"123n"])
     def test_decode_int_malformed(self, s):
-        with pytest.raises(structtype.DecodeError):
+        with pytest.raises(structtype.ValidationError):
             _json_decode(s)
 
     def test_decode_int_converts_to_float_if_requested(self):
@@ -1536,7 +1538,7 @@ class TestFloat:
         ],
     )
     def test_decode_float_malformed(self, s, error):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s)
 
     @pytest.mark.parametrize(
@@ -1554,7 +1556,7 @@ class TestFloat:
         ids=itertools.count(),
     )
     def test_decode_long_float_malformed(self, s, error):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s)
 
     @pytest.mark.parametrize(
@@ -1647,11 +1649,11 @@ class TestDecimal:
         """Check that decimal strings that `decimal.Decimal` will happily parse
         but aren't valid JSON still error as invalid JSON"""
         Decimal(msg)
-        with pytest.raises(structtype.DecodeError) as rec:
+        with pytest.raises(structtype.ValidationError) as rec:
             _json_decode(msg)
 
-        # not ValidationError, a subclass
-        assert type(rec.value) is structtype.DecodeError
+        # exact type, not a schema-validation subclass
+        assert type(rec.value) is structtype.ValidationError
         assert "JSON is malformed" in str(rec.value)
 
     def test_decimal_from_number_priority(self):
@@ -1785,7 +1787,7 @@ class TestSequences:
     )
     @pytest.mark.parametrize("type", [list, set, tuple, tuple[int, int, int]])
     def test_decode_sequence_malformed(self, s, error, type):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=type)
 
     def test_decode_fixtuple_any(self):
@@ -1846,7 +1848,7 @@ class TestNamedTuple:
             a: int
             b: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test)
 
     def test_namedtuple_like(self):
@@ -1897,14 +1899,14 @@ def test_dump_does_not_probe_instance_dataclass_fields():
     class Ex(Struct):
         x: Weird
 
-    with pytest.raises(TypeError, match="unsupported"):
+    with pytest.raises(structtype.SerializationError, match="unsupported"):
         Ex(Weird()).struct_dump_json()
     assert "__dataclass_fields__" not in calls
 
 
 class TestDict:
     def test_encode_dict_raises_non_string_or_numeric_keys(self):
-        with pytest.raises(TypeError):
+        with pytest.raises(structtype.SerializationError):
             _json_encode({"a": 1, (1, 2): "bad"})
 
     @pytest.mark.parametrize("x", [{}, {"a": 1}, {"a": 1, "b": 2}])
@@ -2138,7 +2140,7 @@ class TestDict:
     )
     @pytest.mark.parametrize("type", [dict, Any])
     def test_decode_dict_malformed(self, s, error, type):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=type)
 
     def test_encode_dict_order_escape(self):
@@ -2186,7 +2188,7 @@ class TestTypedDict:
             a: int
             b: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test)
 
 
@@ -2230,7 +2232,7 @@ class TestDataclass:
             a: int
             b: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test)
 
     def test_encode_non_dict_dataclass_fields(self):
@@ -2502,7 +2504,7 @@ class TestStruct:
         ],
     )
     def test_decode_struct_malformed(self, s, error):
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Person)
 
     @pytest.mark.parametrize("array_like", [False, True])
@@ -2610,7 +2612,7 @@ class TestStruct:
             a: int
             b: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1)
 
     @pytest.mark.parametrize("ndigits", range(19))
@@ -2671,7 +2673,7 @@ class TestStruct:
             a: int
             b: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1)
 
 
@@ -2724,7 +2726,7 @@ class TestStructUnion:
         class Test2(structtype.Struct):
             struct_config = StructConfig(tag=True)
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1 | Test2)
 
     @pytest.mark.parametrize(
@@ -2754,7 +2756,7 @@ class TestStructUnion:
         class Test2(structtype.Struct):
             struct_config = StructConfig(tag=123)
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1 | Test2)
 
     @pytest.mark.parametrize(
@@ -2928,7 +2930,7 @@ class TestStructArray:
             y: int
             z: int
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Point)
 
     @pytest.mark.parametrize("tag", ["Test", 123])
@@ -3029,7 +3031,7 @@ class TestStructArrayUnion:
         class Test2(structtype.Struct):
             struct_config = StructConfig(tag=True, array_like=True)
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1 | Test2)
 
     @pytest.mark.parametrize(
@@ -3059,7 +3061,7 @@ class TestStructArrayUnion:
         class Test2(structtype.Struct):
             struct_config = StructConfig(tag=-123, array_like=True)
 
-        with pytest.raises(structtype.DecodeError, match=error):
+        with pytest.raises(structtype.ValidationError, match=error):
             _json_decode(s, type=Test1 | Test2)
 
     def test_decode_struct_array_union_ignores_whitespace(self):
@@ -4221,7 +4223,9 @@ class TestEncoderOptionValidation:
         assert JSONEncoder(sort_keys="yes").sort_keys is True
 
     def test_encode_unsupported_object(self):
-        with pytest.raises(TypeError, match="Encoding objects of type object"):
+        with pytest.raises(
+            structtype.SerializationError, match="Encoding objects of type object"
+        ):
             JSONEncoder().encode(object())
 
     def test_encode_set_of_frozensets(self):

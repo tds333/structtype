@@ -670,8 +670,7 @@ murmur2(const char *p, Py_ssize_t len) {
 
 /* State of the structtype module */
 typedef struct {
-    PyObject *EncodeError;
-    PyObject *DecodeError;
+    PyObject *SerializationError;
     PyObject *ValidationError;
     PyObject *StructType;
     PyTypeObject *EnumMetaType;
@@ -778,7 +777,7 @@ structtype_get_global_state(void)
 static int
 ms_err_truncated(void)
 {
-    PyErr_SetString(structtype_get_global_state()->DecodeError, "Input data was truncated");
+    PyErr_SetString(structtype_get_global_state()->ValidationError, "Input data was truncated");
     return -1;
 }
 
@@ -7343,7 +7342,7 @@ ms_validation_error(const char *got, TypeNode *type, PathNode *path) {
 }
 
 /* `PySet_Add` raises a bare `TypeError` when the value isn't hashable, which
- * escapes the documented `DecodeError` contract. Replace it with a
+ * escapes the documented `ValidationError` contract. Replace it with a
  * `ValidationError` pointing at the offending value. Always returns -1 so it
  * can be used directly in error handling branches. */
 static int
@@ -7435,11 +7434,11 @@ ms_maybe_wrap_validation_error(PathNode *path) {
     StructspecState *mod = structtype_get_global_state();
 
     /* If it's a TypeError or ValueError, wrap it in a ValidationError.
-     * Otherwise we reraise the original error below.
-     * Since both errors subclass from ValueError, we need
-     * to special case them below - we don't wrap in those cases. */
+     * Otherwise we reraise the original error below. Since ValidationError
+     * subclasses ValueError, preserve an existing ValidationError instead of
+     * wrapping it again. */
     if (
-        !PyType_IsSubtype((PyTypeObject *)exc_type, (PyTypeObject *)mod->DecodeError)
+        !PyType_IsSubtype((PyTypeObject *)exc_type, (PyTypeObject *)mod->ValidationError)
         &&
         (
             PyType_IsSubtype(
@@ -7480,6 +7479,57 @@ ms_maybe_wrap_validation_error(PathNode *path) {
         tb = tb2;
     }
     /* Restore the new exception state */
+    PyErr_Restore(exc_type, exc, tb);
+}
+
+/* Wrap failures raised while serializing into SerializationError. Argument
+ * parsing and configuration errors are handled before the serialization
+ * entry point and are not passed through this helper. */
+static void
+ms_maybe_wrap_serialization_error(void) {
+    PyObject *exc_type, *exc, *tb;
+
+    PyErr_Fetch(&exc_type, &exc, &tb);
+    if (exc_type == NULL) return;
+
+    StructspecState *mod = structtype_get_global_state();
+
+    if (
+        mod != NULL &&
+        !PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)mod->SerializationError
+        ) &&
+        PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_Exception
+        ) &&
+        !PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_MemoryError
+        ) &&
+        !PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_RecursionError
+        )
+    ) {
+        PyObject *exc_type2, *exc2, *tb2;
+
+        PyErr_NormalizeException(&exc_type, &exc, &tb);
+        if (tb != NULL) {
+            PyException_SetTraceback(exc, tb);
+            Py_DECREF(tb);
+        }
+        Py_DECREF(exc_type);
+
+        PyErr_Format(mod->SerializationError, "Error serializing object: %S", exc);
+
+        PyErr_Fetch(&exc_type2, &exc2, &tb2);
+        PyErr_NormalizeException(&exc_type2, &exc2, &tb2);
+        Py_INCREF(exc);
+        PyException_SetCause(exc2, exc);
+        PyException_SetContext(exc2, exc);
+
+        exc_type = exc_type2;
+        exc = exc2;
+        tb = tb2;
+    }
     PyErr_Restore(exc_type, exc, tb);
 }
 
@@ -13274,8 +13324,10 @@ ms_passes_tz_constraint(
 
 static int
 ms_encode_err_type_unsupported(PyTypeObject *type) {
+    StructspecState *mod = structtype_get_global_state();
+    if (mod == NULL) return -1;
     PyErr_Format(
-        PyExc_TypeError,
+        mod->SerializationError,
         "Encoding objects of type %.200s is unsupported",
         type->tp_name
     );
@@ -14287,7 +14339,7 @@ static Py_ssize_t
 ms_encode_base64_size(StructspecState *mod, Py_ssize_t input_size) {
     if (input_size >= (1LL << 32)) {
         PyErr_SetString(
-            mod->EncodeError,
+            mod->SerializationError,
             "Can't encode bytes-like objects longer than 2**32 - 1"
         );
         return -1;
@@ -15645,7 +15697,7 @@ json_encode_list(EncoderState *self, PyObject *obj)
          * both after every element instead of iterating a stale snapshot. */
         if (MS_UNLIKELY(PyList_GET_SIZE(obj) <= i)) {
             PyErr_SetString(
-                self->mod->EncodeError, "list changed size during encoding"
+                self->mod->SerializationError, "list changed size during encoding"
             );
             goto cleanup;
         }
@@ -15778,7 +15830,10 @@ json_encode_dict_key_noinline(EncoderState *self, PyObject *obj) {
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
             PyObject *temp = PyObject_CallOneArg(dump, obj);
-            if (temp == NULL) return -1;
+            if (temp == NULL) {
+                ms_maybe_wrap_serialization_error();
+                return -1;
+            }
             int status;
             if (Py_TYPE(temp) == type) {
                 PyObject *codecs = self->codecs;
@@ -15890,7 +15945,7 @@ json_encode_dict(EncoderState *self, PyObject *obj)
          * is only valid for the table it started on. */
         if (MS_UNLIKELY(PyDict_GET_SIZE(obj) != ndict)) {
             PyErr_SetString(
-                self->mod->EncodeError, "dict changed size during encoding"
+                self->mod->SerializationError, "dict changed size during encoding"
             );
             goto cleanup;
         }
@@ -15981,7 +16036,7 @@ json_encode_object(EncoderState *self, PyObject *obj)
         while (true) {
             if (MS_UNLIKELY(PyDict_GET_SIZE(dict) != ndict)) {
                 PyErr_SetString(
-                    self->mod->EncodeError,
+                    self->mod->SerializationError,
                     "dict changed size during encoding"
                 );
                 err = 1;
@@ -16196,7 +16251,10 @@ json_encode_uncommon(EncoderState *self, PyTypeObject *type, PyObject *obj) {
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
             PyObject *temp = PyObject_CallOneArg(dump, obj);
-            if (temp == NULL) return -1;
+            if (temp == NULL) {
+                ms_maybe_wrap_serialization_error();
+                return -1;
+            }
             if (Py_TYPE(temp) != type) {
                 int status = json_encode_inline(self, temp);
                 Py_DECREF(temp);
@@ -16663,7 +16721,7 @@ static PyObject *
 json_err_invalid(JSONDecoderState *self, const char *msg)
 {
     PyErr_Format(
-        structtype_get_global_state()->DecodeError,
+        structtype_get_global_state()->ValidationError,
         "JSON is malformed: %s (byte %zd)",
         msg,
         (Py_ssize_t)(self->input_pos - self->input_start)
@@ -19340,7 +19398,7 @@ dump_list(DumpState *self, PyObject *obj) {
         /* A conversion callback may clear or trim the list. */
         if (MS_UNLIKELY(PyList_GET_SIZE(obj) <= i)) {
             PyErr_SetString(
-                self->mod->EncodeError, "list changed size during encoding"
+                self->mod->SerializationError, "list changed size during encoding"
             );
             Py_CLEAR(out);
             goto cleanup;
@@ -19462,7 +19520,7 @@ dump_dict(DumpState *self, PyObject *obj) {
     while (true) {
         if (MS_UNLIKELY(PyDict_GET_SIZE(obj) != ndict)) {
             PyErr_SetString(
-                self->mod->EncodeError, "dict changed size during encoding"
+                self->mod->SerializationError, "dict changed size during encoding"
             );
             goto cleanup;
         }
@@ -19717,7 +19775,7 @@ dump_object(DumpState *self, PyObject *obj) {
         while (true) {
             if (MS_UNLIKELY(PyDict_GET_SIZE(dict) != ndict)) {
                 PyErr_SetString(
-                    self->mod->EncodeError,
+                    self->mod->SerializationError,
                     "dict changed size during encoding"
                 );
                 err = 1;
@@ -19799,7 +19857,10 @@ dump_obj_non_scalar(
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
             PyObject *temp = PyObject_CallOneArg(dump, obj);
-            if (temp == NULL) return NULL;
+            if (temp == NULL) {
+                ms_maybe_wrap_serialization_error();
+                return NULL;
+            }
             if (Py_TYPE(temp) != type) {
                 PyObject *result = dump_obj(self, temp, is_key);
                 Py_DECREF(temp);
@@ -20160,7 +20221,7 @@ csv_render_cell(StructspecState *mod, PyObject *value) {
             PyDict_Check(inner) || PyAnySet_Check(inner)
         ) {
             Py_DECREF(inner);
-            PyErr_SetString(PyExc_TypeError, "CSV supports flat scalar fields only");
+            PyErr_SetString(mod->SerializationError, "CSV supports flat scalar fields only");
             return NULL;
         }
         PyObject *out = PyObject_Str(inner);
@@ -20171,7 +20232,7 @@ csv_render_cell(StructspecState *mod, PyObject *value) {
         PyList_Check(value) || PyTuple_Check(value) ||
         PyDict_Check(value) || PyAnySet_Check(value)
     ) {
-        PyErr_SetString(PyExc_TypeError, "CSV supports flat scalar fields only");
+        PyErr_SetString(mod->SerializationError, "CSV supports flat scalar fields only");
         return NULL;
     }
     return PyObject_Str(value);
@@ -22800,8 +22861,7 @@ static int
 structtype_clear(PyObject *m)
 {
     StructspecState *st = structtype_get_state(m);
-    Py_CLEAR(st->EncodeError);
-    Py_CLEAR(st->DecodeError);
+    Py_CLEAR(st->SerializationError);
     Py_CLEAR(st->ValidationError);
     Py_CLEAR(st->StructType);
     Py_CLEAR(st->EnumMetaType);
@@ -22862,8 +22922,7 @@ structtype_traverse(PyObject *m, visitproc visit, void *arg)
 {
     StructspecState *st = structtype_get_state(m);
 
-    Py_VISIT(st->EncodeError);
-    Py_VISIT(st->DecodeError);
+    Py_VISIT(st->SerializationError);
     Py_VISIT(st->ValidationError);
     Py_VISIT(st->StructType);
     Py_VISIT(st->EnumMetaType);
@@ -23067,30 +23126,21 @@ PyInit__core(void)
         return NULL;
 
     /* Initialize the exceptions. */
-    st->EncodeError = PyErr_NewExceptionWithDoc(
-        "structtype.EncodeError",
-        "An error occurred while encoding an object",
+    st->SerializationError = PyErr_NewExceptionWithDoc(
+        "structtype.SerializationError",
+        "An error occurred while serializing an object",
         PyExc_ValueError, NULL
     );
-    if (st->EncodeError == NULL) return NULL;
-
-    st->DecodeError = PyErr_NewExceptionWithDoc(
-        "structtype.DecodeError",
-        "An error occurred while decoding an object",
-        PyExc_ValueError, NULL
-    );
-    if (st->DecodeError == NULL) return NULL;
+    if (st->SerializationError == NULL) return NULL;
 
     st->ValidationError = PyErr_NewExceptionWithDoc(
         "structtype.ValidationError",
-        "The message didn't match the expected schema",
-         PyExc_ValueError, NULL
+        "The input could not be decoded or did not match the expected schema",
+        PyExc_ValueError, NULL
     );
     if (st->ValidationError == NULL) return NULL;
 
-    if (PyModule_AddObjectRef(m, "EncodeError", st->EncodeError) < 0)
-        return NULL;
-    if (PyModule_AddObjectRef(m, "DecodeError", st->DecodeError) < 0)
+    if (PyModule_AddObjectRef(m, "SerializationError", st->SerializationError) < 0)
         return NULL;
     if (PyModule_AddObjectRef(m, "ValidationError", st->ValidationError) < 0)
         return NULL;

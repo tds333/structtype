@@ -48,7 +48,7 @@ def test_encode_list_mutated_by_callback_raises():
         values.extend([Boom(), 2])
         try:
             _json_encode(values)
-        except structtype.EncodeError:
+        except structtype.SerializationError:
             print("ok")
         else:
             print("no-error")
@@ -77,7 +77,7 @@ def test_encode_nested_list_mutated_by_callback_raises():
         values.extend([[Boom(), 1], 2])
         try:
             _json_encode(values)
-        except structtype.EncodeError:
+        except structtype.SerializationError:
             print("ok")
         else:
             print("no-error")
@@ -105,7 +105,7 @@ def test_dump_list_mutated_by_callback_raises():
         values.extend([Boom(), 2])
         try:
             _dump(values)
-        except structtype.EncodeError:
+        except structtype.SerializationError:
             print("ok")
         else:
             print("no-error")

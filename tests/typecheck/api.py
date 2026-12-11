@@ -8,9 +8,8 @@ from typing import Any
 
 from structtype import (
     ALL_BUILTIN_TYPES,
-    DecodeError,
-    EncodeError,
     FieldInfo,
+    SerializationError,
     Struct,
     StructAdapter,
     StructConfig,
@@ -44,8 +43,7 @@ components = json_schema_components([Item])
 
 # Exceptions subclass ValueError, so they can be caught generically
 err: ValueError = ValidationError("msg")
-decode_err: ValueError = DecodeError("msg")
-encode_err: ValueError = EncodeError("msg")
+ser_err: ValueError = SerializationError("msg")
 
 
 def validate(buf: bytes) -> Item:
@@ -53,7 +51,12 @@ def validate(buf: bytes) -> Item:
         return Item.struct_validate_json(buf)
     except ValidationError:
         raise
-    except (DecodeError, EncodeError) as exc:
+
+
+def serialize(item: Item) -> bytes:
+    try:
+        return item.struct_dump_json()
+    except SerializationError as exc:
         raise ValueError("bad") from exc
 
 

@@ -60,7 +60,7 @@ def test_dump_csv_rejects_container_enum_value():
     class T(st.Struct):
         v: E
 
-    with pytest.raises(TypeError, match="flat scalar"):
+    with pytest.raises(st.SerializationError, match="flat scalar"):
         T(E.X).struct_dump_csv()
 
 
@@ -243,7 +243,7 @@ def test_dump_csv_rejects_nested():
     class W(st.Struct):
         items: list[int]
 
-    with pytest.raises(TypeError):
+    with pytest.raises(st.SerializationError):
         W([1, 2]).struct_dump_csv()
 
 
@@ -337,7 +337,7 @@ def test_validate_csv_rejects_struct_typed_field():
 
     with pytest.raises(st.ValidationError):
         Outer.struct_validate_csv(next(_reader("1,2\n")))
-    with pytest.raises(TypeError):
+    with pytest.raises(st.SerializationError):
         Outer(Inner(1), 2).struct_dump_csv()
 
 

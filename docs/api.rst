@@ -446,14 +446,24 @@ Exceptions
 .. currentmodule:: structtype
 
 
-.. autoexception:: EncodeError
-    :show-inheritance:
-
-.. autoexception:: DecodeError
+.. autoexception:: SerializationError
     :show-inheritance:
 
 .. autoexception:: ValidationError
     :show-inheritance:
+
+Both exceptions subclass :class:`ValueError`.
+
+- :class:`ValidationError` covers decoding and validation failures: malformed
+  or truncated JSON, type mismatches, missing or unknown fields, constraint
+  failures, and failing ``Serializer.load`` or ``__post_init__`` hooks.
+- :class:`SerializationError` covers encoding failures: unsupported output
+  types, failing ``Serializer.dump`` callbacks, oversized byte strings, and
+  containers mutated during encoding.
+
+Unsupported dump types raise :class:`SerializationError`; unrelated API misuse
+(wrong keyword arguments or invalid configuration) still raises
+:class:`TypeError`.
 
 
 Version
