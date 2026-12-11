@@ -20,6 +20,9 @@
 - Type stubs: `Constraint.__call__` is now positional-only, matching the
   runtime, and `__rich_repr__()` is exposed on `Validator`, `Serializer`, and
   all constraint types.
+- `Struct.struct_validate_csv()` now honors `forbid_unknown_fields=True` and
+  raises `ValidationError` for extra cells instead of silently dropping them.
+  The default remains to ignore extra cells.
 
 ## 0.16.0 (2026-11-15)
 

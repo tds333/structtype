@@ -22679,6 +22679,22 @@ csv_decode_info(
     }
     Py_DECREF(seq);
     if (Struct_fill_in_defaults(st, inst, NULL) < 0) goto error_inst;
+    /* Extra cells are ignored by default (schema evolution), matching
+     * unknown object keys; `forbid_unknown_fields` opts into rejection. */
+    if (
+        MS_UNLIKELY(
+            ncells - offset > nfields &&
+            st->forbid_unknown_fields == OPT_TRUE
+        )
+    ) {
+        PyErr_Format(
+            mod->ValidationError,
+            "Expected a row of at most %zd cells, got %zd",
+            nfields + offset,
+            ncells
+        );
+        goto error_inst;
+    }
     return inst;
 
 error:

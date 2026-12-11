@@ -269,7 +269,8 @@ Structs
         :type: bool
 
         Raise ``ValidationError`` on unknown keys in
-        ``struct_validate``/``struct_validate_json``.
+        ``struct_validate``/``struct_validate_json``, on extra elements in
+        array-like input, and on extra cells in ``struct_validate_csv`` rows.
         See :ref:`forbid-unknown-fields`.
 
     .. attribute:: check_types_on_init

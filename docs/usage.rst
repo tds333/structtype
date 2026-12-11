@@ -1264,7 +1264,8 @@ CSV cells are always strings, so decoding is always **lax** (equivalent to
 There is no ``strict`` parameter. A cell whose text is in ``null_values`` (by
 default just the empty string) decodes to ``None``; ``Optional`` fields accept
 it, while required fields raise a ``ValidationError``. Extra cells beyond the
-field count are ignored, and missing trailing cells use field defaults (or
+field count are ignored by default; set ``forbid_unknown_fields=True`` to raise
+a ``ValidationError`` instead. Missing trailing cells use field defaults (or
 raise if required).
 
 Only **flat scalar** fields are supported. Nested ``Struct`` values and

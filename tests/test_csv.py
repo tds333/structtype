@@ -471,3 +471,58 @@ def test_validate_csv_null_values_required_field():
 def test_validate_csv_unknown_kwarg_errors():
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         NullRow.struct_validate_csv(["x", "1"], bogus=True)
+
+
+class StrictRow(st.Struct):
+    struct_config = st.StructConfig(forbid_unknown_fields=True)
+    id: int
+    name: str
+
+
+def test_validate_csv_forbid_unknown_fields_rejects_extra_cells():
+    with pytest.raises(
+        st.ValidationError,
+        match=r"Expected a row of at most 2 cells, got 3",
+    ):
+        StrictRow.struct_validate_csv(["1", "alice", "extra"])
+
+
+def test_validate_csv_extra_cells_ignored_by_default():
+    assert Row.struct_validate_csv(["1", "alice", "1.5", "extra"]) == Row(
+        1, "alice", 1.5
+    )
+
+
+def test_validate_csv_forbid_unknown_fields_exact_length_ok():
+    assert StrictRow.struct_validate_csv(["1", "alice"]) == StrictRow(1, "alice")
+
+
+def test_validate_csv_forbid_unknown_fields_allows_short_row_with_defaults():
+    class T(st.Struct):
+        struct_config = st.StructConfig(forbid_unknown_fields=True)
+        a: int
+        b: int = 5
+
+    assert T.struct_validate_csv(["1"]) == T(1, 5)
+
+
+def test_validate_csv_forbid_unknown_fields_accepts_tuple_rows():
+    assert StrictRow.struct_validate_csv(("1", "alice")) == StrictRow(1, "alice")
+
+
+def test_validate_csv_forbid_unknown_fields_tagged_row():
+    class TaggedRow(st.Struct):
+        struct_config = st.StructConfig(
+            array_like=True,
+            tag="TaggedRow",
+            forbid_unknown_fields=True,
+        )
+        a: int
+        b: int
+
+    assert TaggedRow.struct_validate_csv(["TaggedRow", "1", "2"]) == TaggedRow(1, 2)
+    with pytest.raises(
+        st.ValidationError,
+        match=r"Expected a row of at most 3 cells, got 4",
+    ):
+        TaggedRow.struct_validate_csv(["TaggedRow", "1", "2", "extra"])
