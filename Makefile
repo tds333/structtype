@@ -140,11 +140,11 @@ bench: ## run benchmarks
 	uv run -p $(BENCH_PYTHON) benchmarks/bench_libs.py
 
 .PHONY: bench-validators
-bench-validators: ## run Serializer/Validator benchmarks
+bench-validators: ## run Constraint + codec validation benchmarks
 	uv run -p $(BENCH_PYTHON) benchmarks/bench_validators.py
 
 .PHONY: bench-codecs
-bench-codecs: ## run Constraint + Serializer heavy benchmarks
+bench-codecs: ## run Constraint + Validator/Serializer heavy benchmarks
 	uv run -p $(BENCH_PYTHON) benchmarks/bench_codecs.py
 
 .PHONY: bench-field-types

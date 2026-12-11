@@ -3,7 +3,13 @@ from typing import Annotated
 import pytest
 
 import structtype
-from structtype import Constraint, Serializer, Struct, Validator
+from structtype import (
+    Constraint,
+    Serializer,
+    Struct,
+    ValidationError,
+    Validator,
+)
 
 
 class Custom:
@@ -169,3 +175,41 @@ def test_validator_and_serializer_error_wrapping():
     with pytest.raises(structtype.SerializationError) as rec:
         Dump(Custom(1)).struct_dump_json()
     assert isinstance(rec.value.__cause__, ValueError)
+
+
+def test_validation_error_from_validator_gets_field_path():
+    def load(value):
+        raise ValidationError("inner validation")
+
+    class S(Struct):
+        x: Annotated[Custom, Validator(load)]
+
+    with pytest.raises(ValidationError, match=r"inner validation - at `\$\.x`") as rec:
+        S.struct_validate({"x": 1})
+
+    assert type(rec.value) is ValidationError
+    assert isinstance(rec.value.__cause__, ValidationError)
+
+
+def test_validation_error_from_nested_validator_gets_container_path():
+    def load(value):
+        raise ValidationError("inner validation")
+
+    class S(Struct):
+        values: list[Annotated[Custom, Validator(load)]]
+
+    with pytest.raises(
+        ValidationError, match=r"inner validation - at `\$\.values\[0\]`"
+    ):
+        S.struct_validate({"values": [1, 2]})
+
+
+def test_validation_error_from_constraint_gets_field_path():
+    def check(value):
+        raise ValidationError("inner constraint")
+
+    class S(Struct):
+        x: Annotated[int, Constraint(check)]
+
+    with pytest.raises(ValidationError, match=r"inner constraint - at `\$\.x`"):
+        S.struct_validate({"x": 1})

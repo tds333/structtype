@@ -11,6 +11,9 @@
   (`Validator(load)`). `Serializer(load=...)` and `Serializer(dump=...)` were
   removed. Use `Annotated[T, Validator(load), Serializer(dump)]` for both
   directions.
+- A `ValidationError` raised by a `Validator`, `Constraint`, or
+  `__post_init__` hook is now rewrapped with the failing field path; the
+  original exception is available as `__cause__`.
 - Type stubs: `Constraint.__call__` is now positional-only, matching the
   runtime, and `__rich_repr__()` is exposed on `Validator`, `Serializer`, and
   all constraint types.

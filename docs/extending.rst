@@ -172,7 +172,8 @@ All other types are allowed, including ``bytes``, ``bytearray``,
 ``memoryview``, the ``datetime`` family,
 ``uuid.UUID``, ``decimal.Decimal``, enums, ``set``, ``frozenset``,
 ``Struct`` subclasses, and ``dataclass`` / ``attrs`` types. The full blocked
-set is documented on the :class:`Serializer` API entry.
+set is documented on the :class:`Serializer` and :class:`Validator` API
+entries.
 
 For a custom subclass such as ``MyStr(str)``, the ``Validator`` is skipped
 when ``struct_validate`` receives an existing ``MyStr`` instance. A plain

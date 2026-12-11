@@ -1778,7 +1778,7 @@ _meta_richcompare_part(PyObject *left, PyObject *right) {
  * Shared metadata-type helpers                                          *
  *************************************************************************/
 
-/* Metadata types (Field, Serializer, and the Constraint subclasses) all
+/* Metadata types (Field, Validator, Serializer, and Constraint subclasses) all
  * store their fields as PyObject pointers and share identical repr,
  * richcompare, and hash logic. These helpers are defined once and applied
  * to each type's own fields. Never #undef these. */
@@ -2385,7 +2385,7 @@ static PyTypeObject Field_Type = {
 #define MS_TIME_GET_TZINFO(o) PyDateTime_TIME_GET_TZINFO(o)
 
 /*************************************************************************
- * Serializer                                                            *
+ * Validator, Serializer, and Codec                                      *
  *************************************************************************/
 
 static PyTypeObject Validator_Type;
@@ -4536,9 +4536,9 @@ AssocList_Sort(AssocList* list) {
 #define MS_TYPE_IP                  (1ull << 40)
 /* bit 41 is reserved (freed by the unified IP type) */
 
-/* Types that cannot have a Serializer annotation.  Everything else (bytes,
- * datetime, UUID, Enum, Struct subclasses, Optional[allowed], etc.) is
- * allowed. */
+/* Types that cannot have a Validator or Serializer annotation. Everything
+ * else (bytes, datetime, UUID, Enum, Struct subclasses, Optional[allowed],
+ * etc.) is allowed. */
 #define MS_SERIALIZER_BLOCKED_TYPES ( \
     MS_TYPE_ANY | MS_TYPE_BOOL | MS_TYPE_INT | \
     MS_TYPE_FLOAT | MS_TYPE_STR | MS_TYPE_LIST | MS_TYPE_DICT | \
@@ -4592,7 +4592,7 @@ AssocList_Sort(AssocList* list) {
 #define MS_CN_MAP_CONSTRS   (MS_CN_MAP_MIN_LENGTH | MS_CN_MAP_MAX_LENGTH)
 #define MS_CN_TIME_CONSTRS  (MS_CN_TZ_AWARE | MS_CN_TZ_NAIVE)
 
-/* Flags in the `types` mask that aren't type identity: a `Serializer` codec,
+/* Flags in the `types` mask that aren't type identity: a codec,
  * a base/user `Constraint` hook, and the presence of a side `ConstraintNode`. */
 #define MS_HAS_CONSTR               (1ull << 41)
 #define MS_CONSTR_CODEC             (1ull << 61)
@@ -5007,7 +5007,7 @@ ms_ip_error_fmt(PyObject *cls) {
 
 static MS_INLINE PyObject *
 TypeNode_get_codec(TypeNode *type) {
-    /* The Serializer is packed after the type-specific object details. */
+    /* The codec is packed after the type-specific object details. */
     Py_ssize_t i = ms_popcount(type->types & MS_TYPE_OBJ_SLOTS);
     return type->details[i].pointer;
 }
@@ -5015,7 +5015,7 @@ TypeNode_get_codec(TypeNode *type) {
 static MS_INLINE PyObject *
 TypeNode_get_user_constraint(TypeNode *type) {
     /* The base/user `Constraint` packs after the object details and an
-     * optional Serializer. */
+     * optional codec. */
     Py_ssize_t i = ms_popcount(type->types & (MS_TYPE_OBJ_SLOTS | MS_CONSTR_CODEC));
     return type->details[i].pointer;
 }
@@ -6835,7 +6835,7 @@ typenode_collect_clear_state(TypeNodeCollectState *state) {
  *   python version.
  * - `args`: `__args__` on `t` (if present)
  * - `constraints`: Any constraints from `Constraint` objects and the
- *   `Serializer` / `Constraint` annotated on the type
+ *   `Validator` / `Serializer` / `Constraint` annotated on the type
  */
 static bool ms_is_single_custom_type(PyObject *, StructspecState *);
 
@@ -7541,22 +7541,16 @@ ms_maybe_wrap_validation_error(PathNode *path) {
     /* If null, some other c-extension has borked, just return */
     if (exc_type == NULL) return;
 
-    StructspecState *mod = structtype_get_global_state();
-
     /* If it's a TypeError or ValueError, wrap it in a ValidationError.
-     * Otherwise we reraise the original error below. Since ValidationError
-     * subclasses ValueError, preserve an existing ValidationError instead of
-     * wrapping it again. */
+     * Otherwise we reraise the original error below. This also rewraps an
+     * existing ValidationError so user callbacks gain the field path and the
+     * original error remains available as the cause. */
     if (
-        !PyType_IsSubtype((PyTypeObject *)exc_type, (PyTypeObject *)mod->ValidationError)
-        &&
-        (
-            PyType_IsSubtype(
-                (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_ValueError
-            ) ||
-            PyType_IsSubtype(
-                (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_TypeError
-            )
+        PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_ValueError
+        ) ||
+        PyType_IsSubtype(
+            (PyTypeObject *)exc_type, (PyTypeObject *)PyExc_TypeError
         )
     ) {
         PyObject *exc_type2, *exc2, *tb2;
@@ -8450,9 +8444,9 @@ codec_member_key(PyObject *member, StructspecState *mod) {
 
 /* Return 0 when `origin` is a concrete (non-union) type, or -1 with a
  * ``TypeError`` when it is a union or optional type (or when detection fails).
- * A Serializer/Constraint must be attached to a concrete type; the supported
- * optional form is ``Annotated[T, codec] | None``.  `label` names the
- * annotation, e.g. "`Serializer`". */
+ * A Validator/Serializer/Constraint must be attached to a concrete type; the
+ * supported optional form is ``Annotated[T, codec] | None``. `label` names
+ * the annotation, e.g. "`Serializer`". */
 static int
 codec_require_concrete_type(
     const char *label, PyObject *origin, StructspecState *mod
@@ -8914,7 +8908,7 @@ structmeta_collect_fields(StructMetaInfo *info, StructspecState *mod, bool kwonl
         return -1;
     }
 
-    /* Resolve annotations for Field/Serializer/Constraint extraction.
+    /* Resolve annotations for Field/Validator/Serializer/Constraint extraction.
      * `annotations` may hold lazy strings (from `from __future__ import
      * annotations`); resolve them against the class namespace + module
      * namespace so codecs and Field metadata are visible at class creation,
@@ -18955,7 +18949,7 @@ json_decode(
     JSONDecoderState *self, TypeNode *type, PathNode *path
 ) {
     PyObject *obj;
-    /* Non-custom types with a Serializer: parse raw JSON (as Any) first,
+    /* Non-custom types with a Validator: parse raw JSON (as Any) first,
      * then apply the load callback so it can transform the value before
      * any type-specific logic. */
     if (MS_UNLIKELY(
@@ -22284,7 +22278,7 @@ validate_obj(
     ValidateState *self, PyObject *obj, TypeNode *type, PathNode *path
 ) {
     PyObject *codec_temp = NULL;
-    /* Non-custom types with a Serializer: apply the load callback first,
+    /* Non-custom types with a Validator: apply the load callback first,
      * then validate the transformed value normally.  `struct_check_types`
      * is a pure type check and must never invoke `load`. */
     if (MS_UNLIKELY(

@@ -1743,7 +1743,7 @@ class TestUserConstraintInvocation:
 
 class TestValidateSelfCheckTypesOnly:
     """struct_check_types and check_types_on_init are pure type-checks:
-    no Serializer.load, no protocol conversion, only isinstance + Constraints."""
+    no Validator, no protocol conversion, only isinstance + Constraints."""
 
     def test_custom_field_wrong_type_raises(self):
         calls = []
@@ -1892,7 +1892,7 @@ class TestValidateSelfCheckTypesOnly:
 
     def test_non_custom_check_types_does_not_call_load(self):
         """`struct_check_types` is a pure type-check: it must not invoke
-        `Serializer.load` for a non-custom field, even on a matching value."""
+        `Validator` for a non-custom field, even on a matching value."""
         calls = []
 
         def load(v):
@@ -1908,8 +1908,8 @@ class TestValidateSelfCheckTypesOnly:
 
 
 class TestCompositionRules:
-    """Class-creation enforcement of at most one Field, Serializer, Constraint
-    per annotation position."""
+    """Class-creation enforcement of at most one Field, Validator, Serializer,
+    Constraint per annotation position."""
 
     def test_multiple_fields_rejected(self):
         with pytest.raises(TypeError, match="Multiple `Field` annotations"):
@@ -2116,7 +2116,7 @@ class TestConstraintApplicability:
         assert out.color.rgb == (1, 2, 3)
 
     def test_serializer_and_validator_together(self):
-        """Serializer.dump works alongside Constraint constraints on same field."""
+        """Serializer works alongside Constraint constraints on same field."""
         def dump(v):
             return list(v.rgb)
 
