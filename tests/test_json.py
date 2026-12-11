@@ -37,7 +37,7 @@ from structtype._core import (
 )
 
 import structtype
-from structtype import Serializer, Struct, StructConfig
+from structtype import Serializer, Struct, StructConfig, Validator
 
 from .utils import emscripten_stack_limited, requires_subprocess, unmaterialized_str
 
@@ -3098,7 +3098,7 @@ class TestFieldCodecAPI:
         class Msg(Struct):
             value: Annotated[
                 datetime.datetime,
-                Serializer(load=lambda value: "wrong"),
+                Validator(lambda value: "wrong"),
             ]
 
         with pytest.raises(structtype.ValidationError):
@@ -3111,11 +3111,9 @@ class TestFieldCodecAPI:
         class Msg(Struct):
             value: Annotated[
                 datetime.datetime,
-                Serializer(
-                    load=lambda value: datetime.datetime(
+                Validator(lambda value: datetime.datetime(
                         2020, 1, 1, tzinfo=datetime.timezone.utc
-                    )
-                ),
+                    )),
                 structtype.Constraint(reject),
             ]
 
@@ -3123,27 +3121,28 @@ class TestFieldCodecAPI:
             Msg.struct_validate_json(b'{"value": 0}')
 
     def test_dump_load_construction(self):
-        s = Serializer(dump=lambda c: (c.real, c.imag), load=lambda o: complex(*o))
-        assert callable(s.dump)
-        assert callable(s.load)
+        load = lambda o: complex(*o)  # noqa: E731
+        dump = lambda c: (c.real, c.imag)  # noqa: E731
+        v = Validator(load)
+        s = Serializer(dump)
+        assert v._fn is load
+        assert s._fn is dump
 
     def test_only_dump(self):
-        s = Serializer(dump=repr)
-        assert callable(s.dump)
-        assert s.load is None
+        s = Serializer(repr)
+        assert s._fn is repr
 
     def test_only_load(self):
-        s = Serializer(load=complex)
-        assert s.dump is None
-        assert callable(s.load)
+        s = Validator(complex)
+        assert s._fn is complex
 
     def test_non_callable_dump(self):
         with pytest.raises(TypeError):
-            Serializer(dump=42)
+            Serializer(42)
 
     def test_non_callable_load(self):
         with pytest.raises(TypeError):
-            Serializer(load="nope")
+            Validator("nope")
 
     def test_repr_roundtrip(self):
         def dump(c):
@@ -3152,13 +3151,12 @@ class TestFieldCodecAPI:
         def load(o):
             return complex(*o)
 
-        s = Serializer(dump=dump, load=load)
-        r = repr(s)
-        assert "dump=" in r and "load=" in r
+        assert "_fn=" in repr(Validator(load))
+        assert "_fn=" in repr(Serializer(dump))
 
     def test_equality(self):
-        a = Serializer(dump=repr)
-        b = Serializer(dump=repr)
+        a = Serializer(repr)
+        b = Serializer(repr)
         assert a == b
         assert hash(a) == hash(b)
 
@@ -3185,7 +3183,7 @@ class TestFieldCodecDecode:
             return complex(obj[0], obj[1])
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(load=load)]
+            value: Annotated[complex, Validator(load)]
 
         out = Msg.struct_validate_json(b'{"value":[1.0,2.0]}')
         assert out.value == complex(1.0, 2.0)
@@ -3195,7 +3193,7 @@ class TestFieldCodecDecode:
             return complex(obj[0], obj[1])
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(load=load)]
+            value: Annotated[complex, Validator(load)]
 
         out = Msg.struct_validate({"value": [1.0, 2.0]})
         assert out.value == complex(1.0, 2.0)
@@ -3205,7 +3203,7 @@ class TestFieldCodecDecode:
             return complex(obj[0], obj[1])
 
         class Msg(Struct):
-            values: list[Annotated[complex, Serializer(load=load)]]
+            values: list[Annotated[complex, Validator(load)]]
 
         out = Msg.struct_validate_json(b'{"values":[[1.0,2.0],[3.0,4.0]]}')
         assert out.values == [complex(1.0, 2.0), complex(3.0, 4.0)]
@@ -3213,7 +3211,7 @@ class TestFieldCodecDecode:
     def test_protocol_fallback_when_no_load(self):
         # A Serializer with only `dump` must not break decode of a protocol type
         class Msg(Struct):
-            value: Annotated[Point, Serializer(dump=lambda p: p.struct_dump())]
+            value: Annotated[Point, Serializer(lambda p: p.struct_dump())]
 
         out = Msg.struct_validate_json(b'{"value":{"x":1,"y":2}}')
         assert out.value == Point(1, 2)
@@ -3223,7 +3221,7 @@ class TestFieldCodecDecode:
             raise ValueError("bad")
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(load=load)]
+            value: Annotated[complex, Validator(load)]
 
         with pytest.raises(structtype.ValidationError):
             Msg.struct_validate_json(b'{"value":[1.0,2.0]}')
@@ -3233,7 +3231,7 @@ class TestFieldCodecDecode:
             return complex(obj[0], obj[1])
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(load=load)]
+            value: Annotated[complex, Validator(load)]
 
         m = Msg(complex(1.0, 2.0))
         m.struct_check_types()  # must not call load on the already-valid value
@@ -3244,13 +3242,13 @@ class TestFieldCodecDecode:
         with pytest.raises(TypeError):
 
             class Bad(Struct):
-                value: Annotated[int, Serializer(dump=str)]
+                value: Annotated[int, Serializer(str)]
 
     def test_union_codec_errors(self):
         with pytest.raises(TypeError):
 
             class Bad(Struct):
-                value: Annotated[int | str, Serializer(dump=str)]
+                value: Annotated[int | str, Serializer(str)]
 
 
 class TestFieldCodecClassCreation:
@@ -3258,13 +3256,13 @@ class TestFieldCodecClassCreation:
         with pytest.raises(TypeError):
 
             class Bad(Struct):
-                value: Annotated[int, Serializer(dump=str)]
+                value: Annotated[int, Serializer(str)]
 
     def test_union_errors_at_definition(self):
         with pytest.raises(TypeError):
 
             class Bad(Struct):
-                value: Annotated[int | str, Serializer(dump=str)]
+                value: Annotated[int | str, Serializer(str)]
 
     def test_conflicting_dump_same_field_errors(self):
         def dump_a(c):
@@ -3278,8 +3276,8 @@ class TestFieldCodecClassCreation:
             class Bad(Struct):
                 value: Annotated[
                     tuple[
-                        Annotated[complex, Serializer(dump=dump_a)],
-                        Annotated[complex, Serializer(dump=dump_b)],
+                        Annotated[complex, Serializer(dump_a)],
+                        Annotated[complex, Serializer(dump_b)],
                     ],
                     None,
                 ]
@@ -3289,8 +3287,8 @@ class TestFieldCodecClassCreation:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            a: Annotated[complex, Serializer(dump=dump)]
-            b: Annotated[complex, Serializer(dump=dump)]
+            a: Annotated[complex, Serializer(dump)]
+            b: Annotated[complex, Serializer(dump)]
 
         assert Msg(complex(1, 2), complex(3, 4)) is not None
 
@@ -3299,7 +3297,7 @@ class TestFieldCodecClassCreation:
             return (c.real, c.imag)
 
         class Base(Struct):
-            value: Annotated[complex, Serializer(dump=dump)]
+            value: Annotated[complex, Serializer(dump)]
 
         class Sub(Base):
             other: int
@@ -3316,7 +3314,7 @@ class TestFieldCodecClassCreation:
             return complex(v[0], v[1])
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(dump=dump, load=load)] | None
+            value: Annotated[complex, Validator(load), Serializer(dump)] | None
 
         assert Msg(complex(1, 2)).struct_dump_json() == b'{"value":[1.0,2.0]}'
         assert Msg(None).struct_dump_json() == b'{"value":null}'
@@ -3327,7 +3325,7 @@ class TestFieldCodecClassCreation:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(dump=dump)] | None
+            value: Annotated[complex, Serializer(dump)] | None
 
         assert Msg(complex(1, 2)).struct_dump_json() == b'{"value":[1.0,2.0]}'
         assert Msg(None).struct_dump_json() == b'{"value":null}'
@@ -3339,7 +3337,7 @@ class TestFieldCodecEncode:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(dump=dump)]
+            value: Annotated[complex, Serializer(dump)]
 
         assert Msg(complex(1.0, 2.0)).struct_dump_json() == b'{"value":[1.0,2.0]}'
 
@@ -3348,7 +3346,7 @@ class TestFieldCodecEncode:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            value: Annotated[complex, Serializer(dump=dump)]
+            value: Annotated[complex, Serializer(dump)]
 
         assert Msg(complex(1.0, 2.0)).struct_dump() == {"value": (1.0, 2.0)}
 
@@ -3357,7 +3355,7 @@ class TestFieldCodecEncode:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            values: list[Annotated[complex, Serializer(dump=dump)]]
+            values: list[Annotated[complex, Serializer(dump)]]
 
         assert Msg([complex(1.0, 2.0)]).struct_dump_json() == b'{"values":[[1.0,2.0]]}'
 
@@ -3366,7 +3364,7 @@ class TestFieldCodecEncode:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            mapping: dict[str, Annotated[complex, Serializer(dump=dump)]]
+            mapping: dict[str, Annotated[complex, Serializer(dump)]]
 
         assert Msg({"a": complex(1.0, 2.0)}).struct_dump_json() == b'{"mapping":{"a":[1.0,2.0]}}'
 
@@ -3382,7 +3380,7 @@ class TestFieldCodecEncode:
             return b.v
 
         class Msg(Struct):
-            value: Annotated[Base, Serializer(dump=dump)]
+            value: Annotated[Base, Serializer(dump)]
 
         assert Msg(Sub(5)).struct_dump_json() == b'{"value":5}'
 
@@ -3392,7 +3390,7 @@ class TestFieldCodecEncode:
 
         class Msg(Struct):
             struct_config = StructConfig(array_like=True)
-            value: Annotated[complex, Serializer(dump=dump)]
+            value: Annotated[complex, Serializer(dump)]
 
         assert Msg(complex(1.0, 2.0)).struct_dump_json() == b'[[1.0,2.0]]'
 
@@ -3404,15 +3402,15 @@ class TestFieldCodecEncode:
             return c.real
 
         class Msg(Struct):
-            a: Annotated[complex, Serializer(dump=dump_a)]
-            b: Annotated[complex, Serializer(dump=dump_b)]
+            a: Annotated[complex, Serializer(dump_a)]
+            b: Annotated[complex, Serializer(dump_b)]
 
         assert Msg(complex(1.0, 2.0), complex(3.0, 4.0)).struct_dump_json() == \
             b'{"a":[1.0,2.0],"b":3.0}'
 
     def test_optional_parameterized_generic_dump(self):
         class Msg(Struct):
-            values: Annotated[set[int], Serializer(dump=lambda s: {"w": sorted(s)})] | None = None
+            values: Annotated[set[int], Serializer(lambda s: {"w": sorted(s)})] | None = None
 
         assert Msg({3, 1, 2}).struct_dump_json() == b'{"values":{"w":[1,2,3]}}'
         assert Msg(None).struct_dump_json() == b'{"values":null}'
@@ -3425,7 +3423,7 @@ class TestFieldCodecEncode:
 
             class Msg(Struct):
                 values: Annotated[
-                    Union[datetime.date, set[int]], Serializer(dump=dump)
+                    Union[datetime.date, set[int]], Serializer(dump)
                 ]
 
     def test_optional_custom_generic_dump(self):
@@ -3439,7 +3437,7 @@ class TestFieldCodecEncode:
             return {"v": b.v}
 
         class Msg(Struct):
-            box: Annotated[Box[int], Serializer(dump=dump)] | None = None
+            box: Annotated[Box[int], Serializer(dump)] | None = None
 
         assert Msg(Box(5)).struct_dump_json() == b'{"box":{"v":5}}'
         assert Msg(None).struct_dump_json() == b'{"box":null}'
@@ -3460,7 +3458,7 @@ class TestFieldCodecEncode:
             return (c.real, c.imag)
 
         class Msg(Struct):
-            value: Annotated[tuple[Annotated[complex, Serializer(dump=dump)], Point], None]
+            value: Annotated[tuple[Annotated[complex, Serializer(dump)], Point], None]
 
         assert (
             Msg((complex(1, 2), Point(3, 4))).struct_dump_json()
@@ -3483,7 +3481,7 @@ class TestDictKeyCodec:
 
         class Msg(Struct):
             v: dict[
-                Annotated[complex, Serializer(dump=dump, load=load)], int
+                Annotated[complex, Validator(load), Serializer(dump)], int
             ]
 
         msg = Msg({complex(1, 2): 10})
@@ -3498,7 +3496,7 @@ class TestDictKeyCodec:
 
         class Msg(Struct):
             v: dict[
-                Annotated[datetime.datetime, Serializer(dump=dump, load=load)],
+                Annotated[datetime.datetime, Validator(load), Serializer(dump)],
                 int,
             ]
 
@@ -3512,7 +3510,7 @@ class TestDictKeyCodec:
 
         class Msg(Struct):
             v: dict[
-                Annotated[complex, Serializer(dump=lambda c: [c.real, c.imag], load=load)],
+                Annotated[complex, Validator(load), Serializer(lambda c: [c.real, c.imag])],
                 int,
             ]
 
@@ -3529,7 +3527,7 @@ class TestDictKeyCodec:
         class Msg(Struct):
             v: Optional[
                 dict[
-                    Annotated[complex, Serializer(dump=dump, load=load)],
+                    Annotated[complex, Validator(load), Serializer(dump)],
                     int,
                 ]
             ]
@@ -3551,7 +3549,7 @@ class TestCodecBeforeNativePriority:
             return value.upper()
 
         class Msg(Struct):
-            value: Annotated[Lower, Serializer(dump=custom_dump)]
+            value: Annotated[Lower, Serializer(custom_dump)]
 
         msg = Msg(Lower("alice"))
         assert msg.struct_dump() == {"value": "ALICE"}
@@ -3563,7 +3561,7 @@ class TestCodecBeforeNativePriority:
 
         class Msg(Struct):
             values: dict[
-                Annotated[Lower, Serializer(dump=lambda value: value.upper())],
+                Annotated[Lower, Serializer(lambda value: value.upper())],
                 int,
             ]
 
@@ -3579,7 +3577,7 @@ class TestCodecBeforeNativePriority:
             return Upper(value.upper())
 
         class Msg(Struct):
-            value: Annotated[Upper, Serializer(dump=custom_dump)]
+            value: Annotated[Upper, Serializer(custom_dump)]
 
         msg = Msg(Upper("alice"))
         assert msg.struct_dump() == {"value": "ALICE"}
@@ -3594,7 +3592,7 @@ class TestCodecBeforeNativePriority:
 
         class Msg(Struct):
             values: dict[
-                Annotated[Upper, Serializer(dump=custom_dump)],
+                Annotated[Upper, Serializer(custom_dump)],
                 int,
             ]
 
@@ -3618,7 +3616,7 @@ class TestCodecBeforeNativePriority:
             return {"year": d.year, "month": d.month}
 
         class Msg(Struct):
-            v: Annotated[datetime.datetime, Serializer(dump=custom_dump)]
+            v: Annotated[datetime.datetime, Serializer(custom_dump)]
 
         msg = Msg(datetime.datetime(2026, 3, 15))
         assert msg.struct_dump() == {"v": {"year": 2026, "month": 3}}
@@ -3628,7 +3626,7 @@ class TestCodecBeforeNativePriority:
             return u.hex
 
         class Msg(Struct):
-            v: Annotated[uuid.UUID, Serializer(dump=custom_dump)]
+            v: Annotated[uuid.UUID, Serializer(custom_dump)]
 
         u = uuid.UUID("c4524ac0-e81e-4aa8-a595-0aec605a659a")
         msg = Msg(u)
@@ -3639,7 +3637,7 @@ class TestCodecBeforeNativePriority:
             return len(b)
 
         class Msg(Struct):
-            v: Annotated[bytes, Serializer(dump=custom_dump)]
+            v: Annotated[bytes, Serializer(custom_dump)]
 
         msg = Msg(b"hello")
         assert msg.struct_dump() == {"v": 5}
@@ -3650,7 +3648,7 @@ class TestCodecBeforeNativePriority:
 
         class Msg(Struct):
             v: Annotated[
-                decimal.Decimal, Serializer(dump=custom_dump, load=decimal.Decimal)
+                decimal.Decimal, Validator(decimal.Decimal), Serializer(custom_dump)
             ]
 
         msg = Msg(decimal.Decimal("3.14"))
@@ -3661,7 +3659,7 @@ class TestCodecBeforeNativePriority:
             return d.year
 
         class Msg(Struct):
-            v: list[Annotated[datetime.datetime, Serializer(dump=custom_dump)]]
+            v: list[Annotated[datetime.datetime, Serializer(custom_dump)]]
 
         msg = Msg([datetime.datetime(2026, 1, 1), datetime.datetime(2027, 6, 15)])
         assert msg.struct_dump() == {"v": [2026, 2027]}
@@ -3761,7 +3759,7 @@ class TestCodecBeforeNativePriority:
                 return len(v)
             raise TypeError(f"unexpected type {type(v)}")
 
-        ann = Annotated[tp, Serializer(dump=custom_dump, load=load_fn)]
+        ann = Annotated[tp, Validator(load_fn), Serializer(custom_dump)]
         ns = {"__annotations__": {"v": ann}, "__module__": __name__}
         Msg = type("Msg", (Struct,), ns)
 
@@ -3780,7 +3778,7 @@ class TestCodecBeforeNativePriority:
             return c.value.upper()
 
         class Msg(Struct):
-            v: Annotated[Color, Serializer(dump=custom_dump)]
+            v: Annotated[Color, Serializer(custom_dump)]
 
         msg = Msg(Color.RED)
         buf = msg.struct_dump_json()
@@ -4149,7 +4147,7 @@ class TestPathAndIpAddress:
     def test_serializer_allowed(self):
         ann = Annotated[
             ipaddress.IPv4Address,
-            Serializer(dump=str, load=ipaddress.IPv4Address),
+            Validator(ipaddress.IPv4Address), Serializer(str),
         ]
         cls = type("WithCodec", (Struct,), {"__annotations__": {"v": ann}})
         obj = cls(ipaddress.IPv4Address("1.2.3.4"))
@@ -4233,13 +4231,13 @@ class TestEncoderOptionValidation:
 
 
 class TestCustomCodecErrorPaths:
-    def _struct(self, serializer):
+    def _struct(self, *metadata):
         return type(
             "CodecT",
             (Struct,),
             {
                 "__annotations__": {
-                    "t": Annotated[self._target(), serializer]
+                    "t": Annotated[self._target(), *metadata]
                 }
             },
         )
@@ -4259,16 +4257,16 @@ class TestCustomCodecErrorPaths:
         def bad_load(v):
             raise RuntimeError("boom")
 
-        ser = st.Serializer(load=bad_load, dump=lambda t: t.v)
-        cls = self._struct(ser)
+        ser = st.Validator(bad_load), st.Serializer(lambda t: t.v)
+        cls = self._struct(*ser)
         with pytest.raises(RuntimeError, match="boom"):
             cls.struct_validate_json(b'{"t": 5}')
 
     def test_load_return_value_trusted(self):
         import structtype as st
 
-        ser = st.Serializer(load=lambda v: 42, dump=int)
-        cls = self._struct(ser)
+        ser = st.Validator(lambda v: 42), st.Serializer(int)
+        cls = self._struct(*ser)
         out = cls.struct_validate_json(b'{"t": 5}')
         assert out.t == 42
 
@@ -4595,7 +4593,7 @@ def test_validate_json_large_string_with_early_escape():
 @pytest.mark.parametrize("typ", [None, bool, int, float, str, list, dict, tuple])
 def test_decoder_rejects_serializer_on_none_and_native_types(typ):
     with pytest.raises(TypeError, match="can not be"):
-        JSONDecoder(Annotated[typ, Serializer(load=lambda v: v)])
+        JSONDecoder(Annotated[typ, Validator(lambda v: v)])
 
 
 @pytest.mark.parametrize(

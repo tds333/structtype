@@ -18,6 +18,7 @@ from ._core import (  # type: ignore
     TimezoneConstraint,
     UnsetType,
     ValidationError,
+    Validator,
 )
 from ._inspect import FieldInfo, fields
 from ._json_schema import json_schema, json_schema_components, json_schema_dump
@@ -44,6 +45,7 @@ __all__ = [
     "TimezoneConstraint",
     "UnsetType",
     "ValidationError",
+    "Validator",
     "__version__",
     "fields",
     "json_schema",

@@ -4,7 +4,7 @@ from typing import Annotated, TypedDict
 import pytest
 
 import structtype
-from structtype import ALL_BUILTIN_TYPES, Serializer, Struct, _inspect as mi
+from structtype import ALL_BUILTIN_TYPES, Serializer, Struct, Validator, _inspect as mi
 from structtype._json_schema import json_schema as make_schema
 
 IP_CASES = [
@@ -157,7 +157,7 @@ def test_schema(annotation, text, format):
 def test_serializer_on_ip_class():
     ann = Annotated[
         ipaddress.IPv4Network,
-        Serializer(dump=str, load=ipaddress.IPv4Network),
+        Validator(ipaddress.IPv4Network), Serializer(str),
     ]
     cls = type("I_Codec", (Struct,), {"__annotations__": {"v": ann}})
     value = ipaddress.IPv4Network("1.2.3.0/24")

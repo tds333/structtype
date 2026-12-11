@@ -3,7 +3,7 @@ from typing import Annotated
 import pytest
 
 import structtype
-from structtype import Serializer, Struct
+from structtype import Serializer, Struct, Validator
 
 
 class Plain(Struct):
@@ -64,7 +64,7 @@ def test_serializer_load_error_is_validation_error():
         raise ValueError("bad load")
 
     class S(Struct):
-        x: Annotated[Custom, Serializer(load=load)]
+        x: Annotated[Custom, Validator(load)]
 
     with pytest.raises(structtype.ValidationError) as rec:
         S.struct_validate({"x": 1})
@@ -79,7 +79,7 @@ def test_serializer_dump_error_is_serialization_error(error):
         raise error
 
     class S(Struct):
-        x: Annotated[Custom, Serializer(dump=dump)]
+        x: Annotated[Custom, Serializer(dump)]
 
     with pytest.raises(structtype.SerializationError) as rec:
         S(Custom()).struct_dump_json()
@@ -93,7 +93,7 @@ def test_nested_serializer_dump_error_is_serialization_error():
         raise ValueError("nested bad dump")
 
     class S(Struct):
-        x: list[Annotated[Custom, Serializer(dump=dump)]]
+        x: list[Annotated[Custom, Serializer(dump)]]
 
     with pytest.raises(structtype.SerializationError) as rec:
         S([Custom()]).struct_dump()

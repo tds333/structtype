@@ -159,7 +159,7 @@ def test_decoder_reinit_during_decode_raises():
         import datetime
         from typing import Annotated
 
-        from structtype import Serializer
+        from structtype import Validator
         from structtype._core import JSONDecoder
 
         dec = None
@@ -168,7 +168,7 @@ def test_decoder_reinit_during_decode_raises():
             dec.__init__(int)
             return datetime.date.fromisoformat(value)
 
-        dec = JSONDecoder(list[Annotated[datetime.date, Serializer(load=load)]])
+        dec = JSONDecoder(list[Annotated[datetime.date, Validator(load)]])
         try:
             dec.decode(b'["2024-01-01","2024-01-02"]')
         except RuntimeError as exc:

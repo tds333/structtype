@@ -132,21 +132,21 @@ still slower than pure C. Pydantic also has more features, at the cost of
 performance.
 
 
-Constraints & Serializers
--------------------------
+Constraints & Codecs
+--------------------
 
 Here we benchmark `structtype.Struct` types that make heavy use of
-:doc:`Constraint <annotation>` and :doc:`Serializer <extending>` annotations
-on every field, comparing against an equivalent ``pydantic`` schema using
+:doc:`Constraint <annotation>`, ``Validator``, and ``Serializer``
+annotations on every field, comparing against an equivalent ``pydantic`` schema using
 ``Field(gt=, le=, min_length=, max_length=, pattern=)`` plus
 ``@field_validator`` / ``@field_serializer``.
 
-Each field carries either a constraint check or a custom-type Serializer:
+Each field carries either a constraint check or custom-type conversion:
 
 - numeric constraints (``NumericConstraint`` ↔ ``Field(gt=, le=)``)
 - string constraints (``StrConstraint`` ↔ ``Field(min_length=, pattern=)``)
 - collection constraints (``CollectionConstraint`` ↔ ``Field(min_length=)``)
-- a custom ``PostalCode`` type converted via ``Serializer(dump=, load=)``
+- a custom ``PostalCode`` type converted via ``Validator(), Serializer()``
   (↔ pydantic ``@field_serializer`` / ``@field_validator``)
 
 Operations measured, all over 500 orders:
@@ -196,7 +196,7 @@ Run it with ``make bench-validators``.
       structtype            334.6 μs   (1.00x)
       pydantic              991.2 μs   (2.96x)
 
-With every field doing validation or Serializer conversion work, structtype is
+With every field doing validation or conversion work, structtype is
 ~2.3–6.0x faster than pydantic on load/dump operations. The largest gap is
 construction: structtype's default (no init validation) is ~10.7x faster, and
 even with ``check_types_on_init=True`` it is still ~3.0x faster than pydantic's

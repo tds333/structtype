@@ -333,48 +333,46 @@ Factory
     :members:
 
 
+Validator
+---------
+
+.. autoclass:: Validator
+    :members:
+
+    The callable converts a value composed of :doc:`natively supported
+    <supported-types>` types into the annotated type. It is called during
+    decoding (``struct_validate`` / ``struct_validate_json``). In
+    ``struct_validate``, an existing instance of the target type bypasses the
+    validator; other Python values are passed to it. JSON input is always
+    passed to the validator because it starts as a decoded representation. In
+    ``struct_check_types`` / ``check_types_on_init`` the validator is **not**
+    called; a ``ValidationError`` is raised if the value is not already an
+    instance of the target type.
+
+    Validators are not valid on blocked types (``Any``, ``bool``, ``int``,
+    ``float``, ``str``, ``list``, ``dict``, ``tuple``, ``TypedDict``,
+    ``NamedTuple``, ``frozendict``, ``Literal``) and must be attached to a
+    concrete type; see
+    :ref:`the placement rule <annotated-placement-rule>`.
+
+    A ``Validator`` runs before any :class:`Constraint` on the same field.
+
+
 Serializer
 ----------
 
 .. autoclass:: Serializer
     :members:
 
-    .. attribute:: dump
-        :no-index:
-
-        :type: Callable[[Any], Any] | None
-
-        A callable converting a custom-type value into a value composed of
-        :doc:`natively supported <supported-types>` types. Used during
-        encoding. Not valid on blocked types (``bool``, ``int``, ``float``,
-        ``str``, ``list``, ``dict``, ``tuple``, ``TypedDict``, ``NamedTuple``,
-        ``frozendict``, ``Any``, ``Literal``) — attaching a ``dump=``
-        Serializer to a blocked type raises a ``TypeError``
-        at class creation time for ``Struct``, at construction for
-        ``StructAdapter``. All other types (``bytes``, ``datetime``, ``UUID``,
-        ``Decimal``, ``Enum``, ``Struct`` subclasses, etc.) are accepted. The
-        Serializer must be attached to a concrete type; see
-        :ref:`the placement rule <annotated-placement-rule>`.
-
-    .. attribute:: load
-        :no-index:
-
-        :type: Callable[[Any], Any] | None
-
-        A callable converting a value composed of natively supported types
-        back into a custom-type value. Called during decoding
-        (``struct_validate`` / ``struct_validate_json``). In
-        ``struct_validate``, an existing instance of the target type
-        bypasses ``load``; other Python values are passed to ``load``. JSON
-        input is always passed to ``load`` because it starts as a decoded
-        representation. In ``struct_check_types`` / ``check_types_on_init``,
-        if the field value is not already an instance of the target type, a
-        ``ValidationError`` is raised instead — ``load`` is **not** called. Not
-        valid on blocked
-        types (``Any``, ``bool``, ``int``, ``float``, ``str``, ``list``,
-        ``dict``, ``tuple``, ``TypedDict``, ``NamedTuple``, ``frozendict``,
-        ``Literal``). The Serializer must be attached to a concrete type; see
-        :ref:`the placement rule <annotated-placement-rule>`.
+    The callable converts an annotated value into a value composed of
+    :doc:`natively supported <supported-types>` types. It is called during
+    encoding. Serializers are not valid on blocked types (``bool``, ``int``,
+    ``float``, ``str``, ``list``, ``dict``, ``tuple``, ``TypedDict``,
+    ``NamedTuple``, ``frozendict``, ``Any``, ``Literal``) and must be attached
+    to a concrete type; see
+    :ref:`the placement rule <annotated-placement-rule>`. All other types
+    (``bytes``, ``datetime``, ``UUID``, ``Decimal``, ``Enum``, ``Struct``
+    subclasses, etc.) are accepted.
 
 
 Constraint
@@ -383,8 +381,9 @@ Constraint
 .. autoclass:: Constraint
     :members:
 
-    Like :class:`Serializer`, a `Constraint` must be attached to a concrete
-    type inside `Annotated`; see :ref:`the placement rule <annotated-placement-rule>`.
+    Like :class:`Validator` and :class:`Serializer`, a `Constraint` must be
+    attached to a concrete type inside `Annotated`; see
+    :ref:`the placement rule <annotated-placement-rule>`.
 
 
 NumericConstraint
@@ -456,9 +455,9 @@ Both exceptions subclass :class:`ValueError`.
 
 - :class:`ValidationError` covers decoding and validation failures: malformed
   or truncated JSON, type mismatches, missing or unknown fields, constraint
-  failures, and failing ``Serializer.load`` or ``__post_init__`` hooks.
+  failures, and failing ``Validator`` or ``__post_init__`` hooks.
 - :class:`SerializationError` covers encoding failures: unsupported output
-  types, failing ``Serializer.dump`` callbacks, oversized byte strings, and
+  types, failing ``Serializer`` callbacks, oversized byte strings, and
   containers mutated during encoding.
 
 Unsupported dump types raise :class:`SerializationError`; unrelated API misuse

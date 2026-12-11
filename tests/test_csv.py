@@ -357,10 +357,7 @@ def test_csv_honors_serializer_load_and_dump():
     class S(st.Struct):
         d: Annotated[
             date,
-            st.Serializer(
-                load=lambda s: datetime.strptime(s, "%Y/%m/%d").date(),
-                dump=lambda d: d.strftime("%Y/%m/%d"),
-            ),
+            st.Validator(lambda s: datetime.strptime(s, "%Y/%m/%d").date()), st.Serializer(lambda d: d.strftime("%Y/%m/%d")),
         ]
         n: int
 

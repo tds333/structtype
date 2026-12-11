@@ -153,14 +153,15 @@ class Field:
 
 @final
 class Serializer:
-    def __init__(
-        self,
-        *,
-        load: Callable[[Any], Any] | None = None,
-        dump: Callable[[Any], Any] | None = None,
-    ) -> None: ...
-    load: Final[Callable[[Any], Any] | None]
-    dump: Final[Callable[[Any], Any] | None]
+    def __init__(self, fn: Callable[[Any], Any] | None = None, /) -> None: ...
+    _fn: Final[Callable[[Any], Any] | None]
+    def __call__(self, value: Any, /) -> Any: ...
+    def __rich_repr__(self, /) -> list[tuple[str, Any]]: ...
+
+class Validator:
+    def __init__(self, fn: Callable[[Any], Any] | None = None, /) -> None: ...
+    _fn: Final[Callable[[Any], Any] | None]
+    def __call__(self, value: Any, /) -> Any: ...
     def __rich_repr__(self, /) -> list[tuple[str, Any]]: ...
 
 class Constraint:

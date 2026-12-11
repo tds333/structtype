@@ -726,7 +726,7 @@ provided).
 
 Subclasses of these types are also supported for encoding only. To decode into
 a ``list`` subclass you'll need to implement a ``struct_validate``
-classmethod, or attach a ``Serializer(load=...)`` to the field
+classmethod, or attach a ``Validator(...)`` to the field
 annotation (see :doc:`extending`).
 
 .. code-block:: python
@@ -814,7 +814,7 @@ Dicts encode/decode as objects in JSON.
 
 Dict subclasses (`collections.OrderedDict`, for example) are also supported for
 encoding only. To decode into a ``dict`` subclass you'll need to implement a
-``struct_validate`` classmethod, or attach a ``Serializer(load=...)`` to
+``struct_validate`` classmethod, or attach a ``Validator(...)`` to
 the field annotation (see :doc:`extending`).
 
 JSON only supports key types that encode as strings or numbers (for
@@ -1552,7 +1552,7 @@ JSON_ types are decoded to Python types as follows:
 For fields holding arbitrary JSON data — nested values whose schema is not
 known up front — an `Any` annotation already does the job: the value decodes
 to plain Python types and re-encodes on output. To make it a real, named type
-instead, use a wrapper type with a ``Serializer``; see
+instead, use a wrapper type with a ``Validator`` and ``Serializer``; see
 :ref:`arbitrary-json-data` in :doc:`extending` for an example.
 
 

@@ -6,7 +6,7 @@ from typing import Annotated
 import pytest
 
 import structtype
-from structtype import ALL_BUILTIN_TYPES, Serializer, Struct, _inspect as mi
+from structtype import ALL_BUILTIN_TYPES, Serializer, Struct, Validator, _inspect as mi
 from structtype._json_schema import json_schema as make_schema
 
 PURE_PATH_CLASSES = [
@@ -140,7 +140,7 @@ def test_schema_pure_path_subclasses():
 def test_serializer_on_pure_path_subclass():
     ann = Annotated[
         pathlib.PureWindowsPath,
-        Serializer(dump=str, load=pathlib.PureWindowsPath),
+        Validator(pathlib.PureWindowsPath), Serializer(str),
     ]
     cls = type("CodecPureWin", (Struct,), {"__annotations__": {"v": ann}})
     obj = cls(pathlib.PureWindowsPath("a/b"))

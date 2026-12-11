@@ -419,7 +419,7 @@ You can also validate an existing struct instance at any time using
 
     ``struct_check_types`` is a **pure type check**: if a custom-typed
     field's value is not already an instance of the declared type, a
-    ``ValidationError`` is raised immediately.  ``Serializer.load`` and
+    ``ValidationError`` is raised immediately. ``Validator`` loaders and
     protocol fallbacks (``struct_validate``/``model_validate`` methods)
     are **not** called — use ``struct_validate`` or
     ``struct_validate_json`` when you need conversion.
@@ -1282,9 +1282,9 @@ positional column, so ``omit_defaults`` does not apply to CSV. For
 and validated on decode, matching the JSON codec; other structs ignore
 ``tag``.
 
-``Serializer`` codecs and ``Constraint`` validators attached to flat scalar
-fields are honored. Decoding runs ``Serializer.load`` and enforces
-constraints; dumping runs ``Serializer.dump``. As with the JSON codecs,
+``Validator`` and ``Serializer`` codecs and ``Constraint`` validators
+attached to flat scalar fields are honored. Decoding runs ``Validator`` and
+enforces constraints; dumping runs ``Serializer``. As with the JSON codecs,
 constraints are validation-time only and are not re-checked on dump.
 
 ``null_values`` is the only structtype option; everything else belongs to the
@@ -1469,7 +1469,7 @@ several configuration options:
 Custom types — types other than those :doc:`natively supported
 <supported-types>` — are handled by implementing the ``struct_dump`` /
 ``struct_validate`` protocol methods on the type, or by attaching a
-``Serializer(dump=..., load=...)`` to the field annotation. See
+``Validator(...), Serializer(...)`` to the field annotation. See
 :doc:`extending`.
 
 Mapping Protocol
@@ -1545,32 +1545,33 @@ creating named ``Struct`` subclasses for every example.
 ``Constraint`` annotations are supported on concrete types. A ``Constraint``
 attached to a union or optional type is rejected at construction, matching
 ``Struct`` class creation; use ``Annotated[T, Constraint(...)] | None`` for
-optional fields. ``Serializer`` annotations are not supported on
-``StructAdapter`` (implement the ``struct_dump`` / ``struct_validate`` protocol
-instead).
+optional fields. ``Validator`` and ``Serializer`` annotations are not
+supported on ``StructAdapter`` (implement the ``struct_dump`` /
+``struct_validate`` protocol instead).
 
 
 String-constructible custom types
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For a *custom* type that is constructed from a single string argument
-(``Fraction``, ``HttpUrl``, ...), attach a :class:`Serializer`:
+(``Fraction``, ``HttpUrl``, ...), attach a :class:`Validator` and
+:class:`Serializer`:
 
 .. code-block:: python
 
-    >>> from structtype import Struct, Serializer
+    >>> from structtype import Struct, Serializer, Validator
     >>> from typing import Annotated
     >>> from fractions import Fraction
 
     >>> class Config(Struct):
-    ...     ratio: Annotated[Fraction, Serializer(dump=str, load=Fraction)]
+    ...     ratio: Annotated[Fraction, Validator(Fraction), Serializer(str)]
 
     >>> Config.struct_validate_json(b'{"ratio": "1/3"}')
     Config(ratio=Fraction(1, 3))
 
-The field stores the ``Fraction`` object: ``dump=str`` serializes it to a
-string and ``load=Fraction`` parses it back. See :doc:`extending` for
-details on per-field Serializers.
+The field stores the ``Fraction`` object: ``Serializer(str)`` encodes it as a
+string and ``Validator(Fraction)`` parses it back. See :doc:`extending` for
+details on per-field Validators and Serializers.
 
 
 .. _type annotations: https://docs.python.org/3/library/typing.html

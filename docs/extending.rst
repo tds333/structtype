@@ -8,8 +8,9 @@ To encode and decode types other than those :doc:`natively supported
   ``struct_validate`` methods. Pydantic's ``model_dump`` / ``model_validate``
   are also recognized. This is the primary mechanism: it works for any custom
   type and nests automatically.
-- **Per-field Serializers** — an ``Annotated[X, Serializer(dump=..., load=...)]``
-  attaches a Serializer to a single field. This is the escape hatch for types that
+- **Per-field Validators and Serializers** —
+  ``Annotated[X, Validator(...), Serializer(...)]`` attaches decode and encode
+  conversion to a single field. This is the escape hatch for types that
   can't declare methods, such as builtins or third-party types you don't
   control.
 
@@ -109,12 +110,12 @@ Annotation escape hatch
 
 Some types can't implement the protocol. This includes builtins like
 `complex` and third-party types you don't control. For these, attach a
-:class:`Serializer` to the field itself:
+:class:`Validator` for decoding and a :class:`Serializer` for encoding:
 
 .. code-block:: python
 
     from typing import Annotated
-    from structtype import Struct, Serializer
+    from structtype import Struct, Serializer, Validator
 
     def dump(c: complex) -> tuple[float, float]:
         # Convert the value into natively supported types
@@ -125,7 +126,7 @@ Some types can't implement the protocol. This includes builtins like
         return complex(obj[0], obj[1])
 
     class Message(Struct):
-        value: Annotated[complex, Serializer(dump=dump, load=validate)]
+        value: Annotated[complex, Validator(validate), Serializer(dump)]
 
     msg = Message(complex(1.0, 2.0))
     assert msg.struct_dump_json() == b'{"value":[1.0,2.0]}'
@@ -133,38 +134,39 @@ Some types can't implement the protocol. This includes builtins like
     msg2 = Message.struct_validate_json(b'{"value":[1.0,2.0]}')
     assert msg2.value == complex(1.0, 2.0)
 
-``dump`` and ``load`` may be provided independently:
+``Validator`` and ``Serializer`` may be provided independently:
 
-- A ``dump``-only serializer controls encoding; decoding falls back to the
-  protocol (if the type implements one), or fails with a ``ValidationError``.
-- A ``load``-only serializer controls decoding; encoding falls back to the
-  protocol, or fails with a ``SerializationError``.
+- A ``Serializer`` controls encoding; decoding falls back to the protocol (if
+  the type implements one), or fails with a ``ValidationError``.
+- A ``Validator`` controls decoding; encoding falls back to the protocol, or
+  fails with a ``SerializationError``.
 
-Serializers are per-field. Different fields may use different Serializers for
-the same type, and a field's Serializer applies wherever the annotated type
-appears within
-that field — including nested inside lists, dicts, and tuples:
+Validators and serializers are per-field. Different fields may use different
+converters for the same type, and a field's converter applies wherever the
+annotated type appears within that field — including nested inside lists,
+dicts, and tuples:
 
 .. code-block:: python
 
     class Message(Struct):
-        a: Annotated[complex, Serializer(dump=dump_pair)]        # -> [real, imag]
-        b: Annotated[complex, Serializer(dump=dump_real)]        # -> real
-        values: list[Annotated[complex, Serializer(dump=dump_pair)]]
+        a: Annotated[complex, Serializer(dump_pair)]        # -> [real, imag]
+        b: Annotated[complex, Serializer(dump_real)]        # -> real
+        values: list[Annotated[complex, Serializer(dump_pair)]]
 
-Serializers may only be attached to types that are not in the blocked set.
-``structtype`` validates this when the class is created. The restriction
-applies even when the annotation uses an empty ``Serializer()`` with no
-``load`` or ``dump`` callback:
+Validators and serializers may only be attached to types that are not in the
+blocked set. ``structtype`` validates this when the class is created. The
+restriction applies even when the annotation uses an empty ``Validator()`` or
+``Serializer()`` with no callable:
 
 - the type is one of the blocked native types: ``bool``, ``int``, ``float``,
   ``str``, ``list``, ``dict``, ``tuple`` (parameterized or not),
   ``TypedDict``, ``NamedTuple``, ``frozendict``, ``Any``, or a ``Literal``
-  value — e.g. ``Annotated[int, Serializer(dump=...)]``,
-- the annotation attaches the Serializer to a union or optional type rather
+  value — e.g. ``Annotated[int, Validator(...)]``,
+- the annotation attaches the converter to a union or optional type rather
   than a concrete type (see :ref:`the placement rule <annotated-placement-rule>`),
-- two different ``dump=`` Serializers apply within a single field, e.g.
-  ``tuple[Annotated[complex, Serializer(dump=a)], Annotated[complex, Serializer(dump=b)]]``.
+- two ``Validator`` or two ``Serializer`` annotations apply within a single
+  field, e.g.
+  ``tuple[Annotated[complex, Serializer(a)], Annotated[complex, Serializer(b)]]``.
 
 All other types are allowed, including ``bytes``, ``bytearray``,
 ``memoryview``, the ``datetime`` family,
@@ -172,22 +174,22 @@ All other types are allowed, including ``bytes``, ``bytearray``,
 ``Struct`` subclasses, and ``dataclass`` / ``attrs`` types. The full blocked
 set is documented on the :class:`Serializer` API entry.
 
-For a custom subclass such as ``MyStr(str)``, ``load`` is skipped when
-``struct_validate`` receives an existing ``MyStr`` instance. A plain ``str``
-value, and every JSON string, is passed to ``load`` so it can produce the
-``MyStr`` value. ``dump`` is applied consistently by both ``struct_dump`` and
-``struct_dump_json``; this also applies when a dump callback returns another
-value of the same runtime type.
+For a custom subclass such as ``MyStr(str)``, the ``Validator`` is skipped
+when ``struct_validate`` receives an existing ``MyStr`` instance. A plain
+``str`` value, and every JSON string, is passed to the validator so it can
+produce the ``MyStr`` value. ``Serializer`` is applied consistently by both
+``struct_dump`` and ``struct_dump_json``; this also applies when a serializer
+returns another value of the same runtime type.
 
 *Subclasses* of natively supported types are classified as custom types, so
-Serializers attach fine to them — see :ref:`native-subclass-formats` below for
-the recommended pattern.
-Serializers are only supported on :class:`Struct` fields.
-:class:`StructAdapter` rejects annotations containing a ``Serializer`` —
-use the protocol methods on the type there, or a :class:`Struct`:
-:class:`StructAdapter` does support ``Constraint`` annotations on concrete
-types, but rejects a ``Constraint`` attached to a union or optional type at
-construction (matching ``Struct`` class creation).
+Validators and Serializers attach fine to them — see
+:ref:`native-subclass-formats` below for the recommended pattern.
+Validators and Serializers are only supported on :class:`Struct` fields.
+:class:`StructAdapter` rejects annotations containing a ``Validator`` or
+``Serializer`` — use the protocol methods on the type there, or a
+:class:`Struct`. :class:`StructAdapter` does support ``Constraint``
+annotations on concrete types, but rejects a ``Constraint`` attached to a
+union or optional type at construction (matching ``Struct`` class creation).
 
 .. code-block:: python
 
@@ -195,7 +197,7 @@ construction (matching ``Struct`` class creation).
 
     # Raises TypeError — use a `struct_dump`/`struct_validate` protocol method
     # on the type, or a `Struct` instead.
-    StructAdapter(Annotated[complex, Serializer(dump=dump, load=validate)])
+    StructAdapter(Annotated[complex, Validator(validate), Serializer(dump)])
 
 .. _arbitrary-json-data:
 
@@ -205,8 +207,8 @@ Wrapping arbitrary JSON data
 A field may hold arbitrary JSON data — nested objects or arrays whose schema
 is not known up front. If no dedicated type is needed, an `Any` annotation
 already covers this: the value decodes to plain Python types and re-encodes on
-output. Use a wrapper type with a ``Serializer`` when the field should be a
-real, named type (type checking, introspection, methods on the value). The
+output. Use a wrapper type with a ``Validator`` and ``Serializer`` when the
+field should be a real, named type (type checking, introspection, methods on the value). The
 wrapper works with both the JSON and the Python path:
 
 
@@ -215,7 +217,8 @@ Recipes
 
 The escape hatch can be defined once as an annotated alias and reused across a
 project. These are common Python stdlib types that ``structtype`` doesn't
-:doc:`natively support <supported-types>`, with a ``Serializer`` for each:
+:doc:`natively support <supported-types>`, with a ``Validator`` and
+``Serializer`` for each:
 
 .. code-block:: python
 
@@ -224,39 +227,27 @@ project. These are common Python stdlib types that ``structtype`` doesn't
     import types
     from collections import deque
     from typing import Annotated
-    from structtype import Serializer
+    from structtype import Serializer, Validator
 
-    Complex = Annotated[complex, Serializer(
-        dump=lambda c: (c.real, c.imag),
-        load=lambda o: complex(o[0], o[1]))]
+    Complex = Annotated[complex, Validator(lambda o: complex(o[0], o[1])), Serializer(lambda c: (c.real, c.imag))]
 
-    Fraction = Annotated[fractions.Fraction, Serializer(
-        dump=lambda f: (f.numerator, f.denominator),
-        load=lambda o: fractions.Fraction(o[0], o[1]))]
+    Fraction = Annotated[fractions.Fraction, Validator(lambda o: fractions.Fraction(o[0], o[1])), Serializer(lambda f: (f.numerator, f.denominator))]
 
-    Deque = Annotated[deque, Serializer(
-        dump=list,
-        load=deque)]
+    Deque = Annotated[deque, Validator(deque), Serializer(list)]
 
-    Pattern = Annotated[re.Pattern, Serializer(
-        dump=lambda p: p.pattern,
-        load=re.compile)]
+    Pattern = Annotated[re.Pattern, Validator(re.compile), Serializer(lambda p: p.pattern)]
 
-    Range = Annotated[range, Serializer(
-        dump=lambda r: (r.start, r.stop, r.step),
-        load=lambda o: range(o[0], o[1], o[2]))]
+    Range = Annotated[range, Validator(lambda o: range(o[0], o[1], o[2])), Serializer(lambda r: (r.start, r.stop, r.step))]
 
-    SimpleNamespace = Annotated[types.SimpleNamespace, Serializer(
-        dump=vars,
-        load=lambda o: types.SimpleNamespace(**o))]
+    SimpleNamespace = Annotated[types.SimpleNamespace, Validator(lambda o: types.SimpleNamespace(**o)), Serializer(vars)]
 
 These aliases nest (``list[Complex]``, ``dict[str, Fraction]``), and the
-``dump`` / ``load`` callables must map to :doc:`natively supported
-<supported-types>` values. Serializer aliases are supported on :class:`Struct`
+``Serializer`` / ``Validator`` callables must map to :doc:`natively supported
+<supported-types>` values. Codec aliases are supported on :class:`Struct`
 fields only — :class:`StructAdapter` rejects them (see above). For types you
 control, prefer the ``struct_dump`` / ``struct_validate`` protocol methods.
 Single-argument string-constructible types may also use
-``Annotated[T, Serializer(dump=str, load=T)]`` directly. For a field holding
+``Annotated[T, Validator(T), Serializer(str)]`` directly. For a field holding
 arbitrary JSON data, see :ref:`arbitrary-json-data` above.
 
 .. _custom-json-schema:
@@ -273,18 +264,18 @@ therefore overrides it:
 
     from typing import Annotated
     from pydantic import AnyUrl
-    from structtype import Field, Serializer
+    from structtype import Field, Serializer, Validator
 
     Url = Annotated[
         AnyUrl,
-        Serializer(dump=str, load=AnyUrl),
+        Validator(AnyUrl), Serializer(str),
         Field(json_schema_extra={"type": "string", "format": "uri"}),
     ]
 
 `pydantic.AnyUrl` / `HttpUrl`, `yarl.URL`, and `httpx.URL` all work this way —
-swap the class in ``dump`` / ``load`` and adjust the ``format`` (``http``,
-``https``, ...). URLs are JSON strings, so ``dump=str`` and ``load=AnyUrl`` are
-all the conversion required.
+swap the class in ``Serializer`` / ``Validator`` and adjust the ``format``
+(``http``, ``https``, ...). URLs are JSON strings, so ``Serializer(str)`` and
+``Validator(AnyUrl)`` are all the conversion required.
 
 .. _native-subclass-formats:
 
@@ -293,14 +284,14 @@ Custom formats for natively supported types
 
 The restriction above can be lifted cleanly by *subclassing*: any subclass of a
 natively supported type counts as a custom type, so it accepts a
-``Serializer`` — while still behaving like the native type (``isinstance``
+``Validator`` and ``Serializer`` — while still behaving like the native type (``isinstance``
 holds, and operators/methods keep working):
 
 .. code-block:: python
 
     import datetime
     from typing import Annotated
-    from structtype import Serializer, Struct
+    from structtype import Serializer, Struct, Validator
 
     FMT = "%d/%m/%Y %H:%M"
 
@@ -311,8 +302,7 @@ holds, and operators/methods keep working):
                 return value
             return cls.strptime(value, FMT)
 
-    Euro = Annotated[EuroDT, Serializer(dump=lambda d: d.strftime(FMT),
-                                        load=EuroDT.parse)]
+    Euro = Annotated[EuroDT, Validator(EuroDT.parse), Serializer(lambda d: d.strftime(FMT))]
 
     class Event(Struct):
         when: Euro
@@ -346,14 +336,14 @@ Pydantic custom types
 
 pydantic lets you define *custom types* via the ``__get_pydantic_core_schema__``
 protocol. ``structtype`` has no runtime dependency on pydantic, so these are
-bridged from the user side with a :class:`Serializer` and
-``pydantic.TypeAdapter``:
+bridged from the user side with a :class:`Validator` / :class:`Serializer`
+and ``pydantic.TypeAdapter``:
 
 .. code-block:: python
 
     from typing import Annotated
     from pydantic import TypeAdapter
-    from structtype import Serializer
+    from structtype import Serializer, Validator
 
     class Zip:  # a pydantic custom type whose core schema defines validation
         def __init__(self, code: str):
@@ -361,15 +351,11 @@ bridged from the user side with a :class:`Serializer` and
 
     # `load` always works — it's pydantic's own validation/coercion.
     # Provide a small `dump` when the type has no serializer.
-    PostalCode = Annotated[Zip, Serializer(
-        dump=lambda p: p.code,
-        load=TypeAdapter(Zip).validate_python)]
+    PostalCode = Annotated[Zip, Validator(TypeAdapter(Zip).validate_python), Serializer(lambda p: p.code)]
 
     # ...or, if the custom type defines a serializer in its core schema,
     # both sides can use TypeAdapter directly:
-    PostalCode = Annotated[Zip, Serializer(
-        dump=TypeAdapter(Zip).dump_python,
-        load=TypeAdapter(Zip).validate_python)]
+    PostalCode = Annotated[Zip, Validator(TypeAdapter(Zip).validate_python), Serializer(TypeAdapter(Zip).dump_python)]
 
 .. note::
 
@@ -383,11 +369,10 @@ A reusable helper:
 
     def pydantic_type(t, dump=None):
         ta = TypeAdapter(t)
-        return Annotated[t, Serializer(dump=dump or ta.dump_python,
-                                       load=ta.validate_python)]
+        return Annotated[t, Validator(ta.validate_python), Serializer(dump or ta.dump_python)]
 
 Like the stdlib recipes above, this applies to :class:`Struct` fields only
-(``StructAdapter`` rejects Serializer annotations). pydantic ``BaseModel`` types
+(``StructAdapter`` rejects Validator/Serializer annotations). pydantic ``BaseModel`` types
 themselves are handled automatically via the ``model_dump`` /
 ``model_validate`` protocol described above.
 
@@ -395,12 +380,13 @@ Migrating from hooks
 --------------------
 
 The previous ``enc_hook`` / ``dec_hook`` callbacks were removed. Replace them
-with a protocol method or a ``Serializer``:
+with a protocol method, a ``Validator`` for decoding, and/or a ``Serializer``
+for encoding:
 
 - For types you control, implement ``struct_dump`` and ``struct_validate``
   directly on the type.
 - For types that can't declare methods, attach a
-  ``Serializer(dump=..., load=...)`` to the field's annotation.
+  ``Validator(...), Serializer(...)`` to the field's annotation.
 - The hooks were passed as keyword arguments to ``struct_dump`` /
   ``struct_dump_json`` / ``struct_validate`` / ``struct_validate_json``.
   Those arguments no longer exist; passing them raises a ``TypeError``.

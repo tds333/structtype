@@ -10,10 +10,12 @@ from structtype import (
     ALL_BUILTIN_TYPES,
     FieldInfo,
     SerializationError,
+    Serializer,
     Struct,
     StructAdapter,
     StructConfig,
     ValidationError,
+    Validator,
     fields,
     json_schema,
     json_schema_components,
@@ -36,6 +38,11 @@ decoded = adapter.struct_validate_json(b"[1,2]")
 encoded: bytes = adapter.struct_dump_json([1, 2])
 validated = adapter.struct_validate([1, 2])
 dumped = adapter.struct_dump([1, 2])
+
+validator = Validator(int)
+serializer = Serializer(str)
+converted: Any = validator("1")
+serialized_value: Any = serializer(1)
 
 schema: dict[str, Any] = json_schema(Item)
 schema_bytes: bytes = json_schema_dump(Item)

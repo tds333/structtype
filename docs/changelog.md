@@ -6,9 +6,14 @@
   `ValidationError` for all decoding/validation failures (including malformed
   JSON) and `SerializationError` for encoding failures. `DecodeError` and
   `EncodeError` were removed.
+- **Breaking:** `Serializer` now takes a single encode callable
+  (`Serializer(dump)`) and decode conversion moved to the new `Validator`
+  (`Validator(load)`). `Serializer(load=...)` and `Serializer(dump=...)` were
+  removed. Use `Annotated[T, Validator(load), Serializer(dump)]` for both
+  directions.
 - Type stubs: `Constraint.__call__` is now positional-only, matching the
-  runtime, and `__rich_repr__()` is exposed on `Serializer` and all constraint
-  types.
+  runtime, and `__rich_repr__()` is exposed on `Validator`, `Serializer`, and
+  all constraint types.
 
 ## 0.16.0 (2026-11-15)
 

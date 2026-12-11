@@ -177,7 +177,7 @@ definition enables type and constraint checking during ``__init__``:
 
 .. note::
 
-    For custom types annotated with ``Serializer(load=...)``, if a field
+    For custom types annotated with ``Validator(...)``, if a field
     value is **not** already an instance of the expected type, a
     ``ValidationError`` is raised immediately — ``load`` is **not** called.
     If you need type coercion, use ``struct_validate`` or

@@ -9,7 +9,7 @@
 # structtype = { path = "..", editable = true }
 # ///
 
-"""Benchmark structtype's Constraint + Serializer annotations against pydantic.
+"""Benchmark structtype's Constraint, Validator, and Serializer annotations against pydantic.
 
 A single wide record schema carries a constraint and/or serializer on every
 field, spanning numeric, string, bytes, collection, timezone and custom-type
@@ -20,8 +20,8 @@ codecs (UUID, Decimal, date, enum, a custom class, and ``set[PostalCode]``):
 - bytes constraints (``BytesConstraint`` <-> ``Field(min_length=)``)
 - collection constraints (``CollectionConstraint`` <-> ``Field(min_length=)``)
 - timezone (``TimezoneConstraint`` <-> ``AwareDatetime``)
-- per-field Serializers for UUID / Decimal / date / enum / a custom class
-  (``Serializer(dump=, load=)`` <-> ``@field_serializer`` / ``@field_validator``)
+- per-field Validators and Serializers for UUID / Decimal / date / enum / a custom class
+  (``Validator(), Serializer()`` <-> ``@field_serializer`` / ``@field_validator``)
 
 Some fields combine a Serializer *and* a Constraint, and two fields are optional
 using the supported ``Annotated[T, codec] | None`` form (the codec attaches to
@@ -75,6 +75,7 @@ from structtype import (
     Struct,
     StructConfig,
     TimezoneConstraint,
+    Validator,
 )
 
 UTC = dt.timezone.utc
@@ -156,39 +157,38 @@ class Record_st(Struct):
     stamp: Annotated[
         dt.datetime,
         TimezoneConstraint(tz=True),
-        Serializer(
-            dump=lambda d: int(d.timestamp()),
-            load=lambda v: dt.datetime.fromtimestamp(v, UTC),
-        ),
+        Validator(lambda v: dt.datetime.fromtimestamp(v, UTC)),
+        Serializer(lambda d: int(d.timestamp())),
     ]
     blob: Annotated[
         bytes,
         BytesConstraint(min_length=2),
-        Serializer(dump=bytes.hex, load=bytes.fromhex),
+        Validator(bytes.fromhex),
+        Serializer(bytes.hex),
     ]
     zips: Annotated[
         set[PostalCode],
         CollectionConstraint(min_length=1, max_length=5),
-        Serializer(
-            dump=lambda s: sorted(p.code for p in s),
-            load=lambda v: {load_zip(x) for x in v},
-        ),
+        Validator(lambda v: {load_zip(x) for x in v}),
+        Serializer(lambda s: sorted(p.code for p in s)),
     ]
 
     # serializers on native / custom types
-    uid: Annotated[uuid.UUID, Serializer(dump=str, load=uuid.UUID)]
-    price: Annotated[decimal.Decimal, Serializer(dump=str, load=decimal.Decimal)]
+    uid: Annotated[uuid.UUID, Validator(uuid.UUID), Serializer(str)]
+    price: Annotated[decimal.Decimal, Validator(decimal.Decimal), Serializer(str)]
     when: Annotated[
-        dt.date, Serializer(dump=dt.date.isoformat, load=dt.date.fromisoformat)
+        dt.date, Validator(dt.date.fromisoformat), Serializer(dt.date.isoformat)
     ]
-    color: Annotated[Color, Serializer(dump=lambda c: c.value, load=Color)]
+    color: Annotated[Color, Validator(Color), Serializer(lambda c: c.value)]
 
     # nested struct
     nested: Point
 
     # optional fields: the codec attaches to the concrete member, then `| None`
     note: Annotated[str, StrConstraint(max_length=128)] | None = None
-    label: Annotated[PostalCode, Serializer(dump=dump_zip, load=load_zip)] | None = None
+    label: Annotated[PostalCode, Validator(load_zip), Serializer(dump_zip)] | None = (
+        None
+    )
 
 
 class Record_st_v(Record_st):
@@ -357,7 +357,7 @@ random.seed(1234)
 raw_records = make_raw_records(500)
 
 record_st = [Record_st.struct_validate(r) for r in raw_records]
-# `check_types_on_init` is a pure type-check and never applies Serializer.load,
+# `check_types_on_init` is a pure type-check and never applies Validator,
 # so the constructor args must already hold the converted instances.
 init_st = [dict(o) for o in record_st]
 

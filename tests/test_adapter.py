@@ -26,6 +26,7 @@ from structtype import (
     Field,
     NumericConstraint,
     Serializer,
+    Validator,
     Struct,
     StructAdapter,
     StructConfig,
@@ -340,7 +341,7 @@ def test_validate_unhashable_converted_dict_key():
     class Custom:
         pass
 
-    Key = Annotated[Custom, Serializer(load=lambda value: [value])]
+    Key = Annotated[Custom, Validator(lambda value: [value])]
     with pytest.raises(ValidationError, match="hashable"):
         _validate({1: 1}, dict[Key, int])
 
@@ -349,7 +350,7 @@ def test_decode_json_unhashable_converted_dict_key():
     class Custom:
         pass
 
-    Key = Annotated[Custom, Serializer(load=lambda value: [value])]
+    Key = Annotated[Custom, Validator(lambda value: [value])]
     with pytest.raises(ValidationError, match="hashable"):
         _json_decode(b'{"a": 1}', type=dict[Key, int])
 
@@ -521,18 +522,18 @@ def test_adapter_rejects_codec_annotation():
         return complex(obj[0], obj[1])
 
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
-        StructAdapter(Annotated[complex, Serializer(dump=dump)])
+        StructAdapter(Annotated[complex, Serializer(dump)])
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
-        StructAdapter(Annotated[complex, Serializer(load=validate)])
+        StructAdapter(Annotated[complex, Validator(validate)])
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
-        StructAdapter(list[Annotated[complex, Serializer(load=validate, dump=dump)]])
+        StructAdapter(list[Annotated[complex, Validator(validate), Serializer(dump)]])
 
 
 def test_adapter_rejects_newtype_wrapped_codec():
     def dump(c):
         return (c.real, c.imag)
 
-    T = NewType("T", Annotated[complex, Serializer(dump=dump)])
+    T = NewType("T", Annotated[complex, Serializer(dump)])
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
         StructAdapter(T)
 
@@ -542,7 +543,7 @@ def test_adapter_rejects_final_wrapped_codec():
         return (c.real, c.imag)
 
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
-        StructAdapter(Final[Annotated[complex, Serializer(dump=dump)]])
+        StructAdapter(Final[Annotated[complex, Serializer(dump)]])
 
 
 def test_adapter_rejects_type_alias_wrapped_codec():
@@ -556,7 +557,7 @@ def test_adapter_rejects_type_alias_wrapped_codec():
     def validate(obj):
         return complex(obj[0], obj[1])
 
-    C = TypeAliasType("C", Annotated[complex, Serializer(load=validate, dump=dump)])
+    C = TypeAliasType("C", Annotated[complex, Validator(validate), Serializer(dump)])
     with pytest.raises(TypeError, match="not supported on StructAdapter"):
         StructAdapter(C)
 

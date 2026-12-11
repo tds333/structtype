@@ -9,7 +9,7 @@
 # structtype = { path = "..", editable = true }
 # ///
 
-"""Benchmark structtype's Serializer + Constraint annotations against pydantic.
+"""Benchmark structtype's Validator, Serializer, and Constraint annotations against pydantic.
 
 Both libraries validate constrained fields (numeric/string/collection
 constraints) and convert a custom type (``PostalCode``) via a serializer
@@ -47,6 +47,7 @@ from structtype import (
     Struct,
     StructConfig,
     StrConstraint,
+    Validator,
 )
 
 
@@ -91,7 +92,7 @@ class Order_st(Struct):
     quantity: Annotated[int, NumericConstraint(ge=1, le=100)]
     sku: Annotated[str, StrConstraint(pattern="^[A-Z0-9-]+$")]
     tags: Annotated[list[str], CollectionConstraint(min_length=1, max_length=10)]
-    zip: Annotated[PostalCode, Serializer(dump=dump_zip, load=PostalCode)]
+    zip: Annotated[PostalCode, Validator(PostalCode), Serializer(dump_zip)]
     note: str | None = None
 
 
@@ -166,7 +167,7 @@ else:
     json_pd = []
 
 # Constructor args with `zip` already a PostalCode instance (check_types_on_init
-# is a pure type-check and does not apply Serializer.load).
+# is a pure type-check and does not apply Validator).
 init_args = [{**d, "zip": PostalCode(d["zip"])} for d in raw_orders]
 
 

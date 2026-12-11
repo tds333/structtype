@@ -2388,70 +2388,112 @@ static PyTypeObject Field_Type = {
  * Serializer                                                            *
  *************************************************************************/
 
+static PyTypeObject Validator_Type;
 static PyTypeObject Serializer_Type;
 
+/* Validator and Serializer share the same one-callable layout. */
 typedef struct {
     PyObject_HEAD
-    /* Serializer callables: custom <-> serializable conversion */
-    PyObject *load;  /* serializable value -> custom object */
-    PyObject *dump;  /* custom object -> serializable value */
-} Serializer;
+    PyObject *_fn;
+} UnaryMeta;
 
-PyDoc_STRVAR(Serializer__doc__,
-"Configuration for converting values to/from a custom type.\n"
+static MS_INLINE const char *
+ms_unary_type_name(PyTypeObject *type) {
+    const char *name = strrchr(type->tp_name, '.');
+    return (name != NULL) ? name + 1 : type->tp_name;
+}
+
+PyDoc_STRVAR(Validator__doc__,
+"A decode-time conversion and validation hook.\n"
 "\n"
 "Parameters\n"
 "----------\n"
-"load : callable, optional\n"
-"    A callable converting an incoming serializable value to an instance\n"
-"    of the annotated custom type during decoding/validation.\n"
-"dump : callable, optional\n"
-"    A callable converting an instance of the annotated custom type to a\n"
-"    serializable value during encoding.\n"
-"\n"
-"Both parameters default to ``None``, indicating no conversion is\n"
-"performed in that direction.\n"
+"fn : callable, optional\n"
+"    A callable converting an incoming serializable value to the annotated\n"
+"    type during decoding/validation. It is positional-only and stored\n"
+"    privately as ``_fn``. The return value is used as the decoded value.\n"
+"When omitted, the validator is a no-op and returns the value unchanged.\n"
 );
+PyDoc_STRVAR(Serializer__doc__,
+"An encode-time conversion hook.\n"
+"\n"
+"Parameters\n"
+"----------\n"
+"fn : callable, optional\n"
+"    A callable converting an annotated value to a serializable value during\n"
+"    encoding. It is positional-only and stored privately as ``_fn``. The\n"
+"    return value is used as the encoded value.\n"
+"When omitted, the serializer is a no-op and returns the value unchanged.\n"
+);
+
 static PyObject *
-Serializer_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
-    char *kwlist[] = {"load", "dump", NULL};
-    PyObject *load = Py_None, *dump = Py_None;
+UnaryMeta_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
+    PyObject *fn = Py_None;
 
-    if (!PyArg_ParseTupleAndKeywords(
-            args, kwargs, "|$OO:Serializer.__new__", kwlist,
-            &load, &dump
-        )
-    )
-        return NULL;
-
-    MS_META_NONE_TO_NULL(load);
-    MS_META_NONE_TO_NULL(dump);
-
-    if (load != NULL && !PyCallable_Check(load)) {
-        PyErr_SetString(PyExc_TypeError, "load must be callable");
+    if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0) {
+        PyErr_Format(
+            PyExc_TypeError,
+            "%s takes no keyword arguments",
+            ms_unary_type_name(type)
+        );
         return NULL;
     }
-    if (dump != NULL && !PyCallable_Check(dump)) {
-        PyErr_SetString(PyExc_TypeError, "dump must be callable");
+    if (!PyArg_ParseTuple(args, "|O", &fn))
+        return NULL;
+
+    MS_META_NONE_TO_NULL(fn);
+
+    if (fn != NULL && !PyCallable_Check(fn)) {
+        PyErr_Format(
+            PyExc_TypeError,
+            "%s argument must be callable",
+            ms_unary_type_name(type)
+        );
         return NULL;
     }
 
-    Serializer *self = (Serializer *)Serializer_Type.tp_alloc(&Serializer_Type, 0);
+    UnaryMeta *self = (UnaryMeta *)type->tp_alloc(type, 0);
     if (self == NULL) return NULL;
 
-    MS_META_SET_FIELD(self, load);
-    MS_META_SET_FIELD(self, dump);
+    Py_XINCREF(fn);
+    self->_fn = fn;
 
     return (PyObject *)self;
 }
 
+/* Calling a validator/serializer invokes its stored callable; without one it
+ * returns the value unchanged. */
 static PyObject *
-Serializer_repr(Serializer *self) {
+UnaryMeta_tp_call(PyObject *py_self, PyObject *args, PyObject *kwargs) {
+    UnaryMeta *self = (UnaryMeta *)py_self;
+    PyObject *value;
+
+    if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0) {
+        PyErr_Format(
+            PyExc_TypeError,
+            "%s() takes no keyword arguments",
+            ms_unary_type_name(Py_TYPE(py_self))
+        );
+        return NULL;
+    }
+    if (!PyArg_ParseTuple(args, "O", &value))
+        return NULL;
+
+    if (self->_fn == NULL) {
+        return Py_NewRef(value);
+    }
+    return PyObject_CallOneArg(self->_fn, value);
+}
+
+static PyObject *
+UnaryMeta_repr(UnaryMeta *self) {
     strbuilder builder = {0};
+    const char *name = ms_unary_type_name(Py_TYPE((PyObject *)self));
+    if (!strbuilder_extend_literal(&builder, "structtype.")) goto error;
+    if (!strbuilder_extend(&builder, name, (Py_ssize_t)strlen(name))) goto error;
+    if (!strbuilder_extend_literal(&builder, "(")) goto error;
     bool first = true;
-    if (!strbuilder_extend_literal(&builder, "structtype.Serializer(")) return NULL;
-    MS_META_DO_REPR(&builder, self, load, &first);
-    MS_META_DO_REPR(&builder, self, dump, &first);
+    MS_META_DO_REPR(&builder, self, _fn, &first);
     if (!strbuilder_extend_literal(&builder, ")")) goto error;
     return strbuilder_build(&builder);
 error:
@@ -2460,21 +2502,17 @@ error:
 }
 
 static PyObject *
-Serializer_rich_repr(PyObject *py_self, PyObject *args) {
-    Serializer *self = (Serializer *)py_self;
+UnaryMeta_rich_repr(PyObject *py_self, PyObject *args) {
+    UnaryMeta *self = (UnaryMeta *)py_self;
     PyObject *out = PyList_New(0);
     if (out == NULL) goto error;
-#define DO_REPR(field) do { \
-    if (self->field != NULL) { \
-        PyObject *part = Py_BuildValue("(UO)", #field, self->field); \
-        if (part == NULL) goto error;\
-        int ret = PyList_Append(out, part);\
-        Py_DECREF(part);\
-        if (ret < 0) goto error;\
-    } } while(0)
-    DO_REPR(load);
-    DO_REPR(dump);
-#undef DO_REPR
+    if (self->_fn != NULL) {
+        PyObject *part = Py_BuildValue("(UO)", "_fn", self->_fn);
+        if (part == NULL) goto error;
+        int ret = PyList_Append(out, part);
+        Py_DECREF(part);
+        if (ret < 0) goto error;
+    }
     return out;
 error:
     Py_XDECREF(out);
@@ -2482,7 +2520,7 @@ error:
 }
 
 static PyObject *
-Serializer_richcompare(Serializer *self, PyObject *py_other, int op) {
+UnaryMeta_richcompare(UnaryMeta *self, PyObject *py_other, int op) {
     int equal = 1;
     PyObject *out;
 
@@ -2494,94 +2532,130 @@ Serializer_richcompare(Serializer *self, PyObject *py_other, int op) {
     if (!(op == Py_EQ || op == Py_NE)) {
         Py_RETURN_NOTIMPLEMENTED;
     }
-    Serializer *other = (Serializer *)py_other;
+    UnaryMeta *other = (UnaryMeta *)py_other;
 
-    /* Only need to loop if self is not other */
     if (MS_LIKELY(self != other)) {
-        MS_META_DO_COMPARE(self, other, load, equal);
-        MS_META_DO_COMPARE(self, other, dump, equal);
+        MS_META_DO_COMPARE(self, other, _fn, equal);
     }
 done:
-    if (op == Py_EQ) {
-        out = equal ? Py_True : Py_False;
-    }
-    else {
-        out = (!equal) ? Py_True : Py_False;
-    }
+    out = (op == Py_EQ) ? (equal ? Py_True : Py_False)
+                        : (!equal ? Py_True : Py_False);
     Py_INCREF(out);
     return out;
 }
 
 static Py_hash_t
-Serializer_hash(Serializer *self) {
+UnaryMeta_hash(UnaryMeta *self) {
     Py_ssize_t nfields = 0;
     Py_uhash_t acc = MS_HASH_XXPRIME_5;
 
-    /* Fold exact type into hash for consistency with richcompare. */
     Py_uhash_t type_lane = (Py_uhash_t)(Py_TYPE(self));
     acc += type_lane * MS_HASH_XXPRIME_2;
     acc = MS_HASH_XXROTATE(acc);
     acc *= MS_HASH_XXPRIME_1;
 
-    MS_META_DO_HASH(self, load);
-    MS_META_DO_HASH(self, dump);
+    MS_META_DO_HASH(self, _fn);
     acc += nfields ^ (MS_HASH_XXPRIME_5 ^ 3527539UL);
-    return (acc == (Py_uhash_t)-1) ?  1546275796 : acc;
+    return (acc == (Py_uhash_t)-1) ? 1546275796 : acc;
 }
 
-static PyMethodDef Serializer_methods[] = {
-    {"__rich_repr__", Serializer_rich_repr, METH_NOARGS, "rich repr"},
+static PyMethodDef UnaryMeta_methods[] = {
+    {"__rich_repr__", UnaryMeta_rich_repr, METH_NOARGS, "rich repr"},
     {NULL, NULL},
 };
 
 static int
-Serializer_traverse(Serializer *self, visitproc visit, void *arg)
+UnaryMeta_traverse(UnaryMeta *self, visitproc visit, void *arg)
 {
-    Py_VISIT(self->load);
-    Py_VISIT(self->dump);
+    Py_VISIT(self->_fn);
     return 0;
 }
 
 static int
-Serializer_clear(Serializer *self)
+UnaryMeta_clear(UnaryMeta *self)
 {
-    Py_CLEAR(self->load);
-    Py_CLEAR(self->dump);
+    Py_CLEAR(self->_fn);
     return 0;
 }
 
 static void
-Serializer_dealloc(Serializer *self)
+UnaryMeta_dealloc(UnaryMeta *self)
 {
     PyObject_GC_UnTrack(self);
-    Serializer_clear(self);
+    UnaryMeta_clear(self);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
-static PyMemberDef Serializer_members[] = {
-    {"load", T_OBJECT, offsetof(Serializer, load), READONLY,
-     "A callable converting a serializable value to a custom type value"},
-    {"dump", T_OBJECT, offsetof(Serializer, dump), READONLY,
-     "A callable converting a custom type value to a serializable value"},
+static PyMemberDef UnaryMeta_members[] = {
+    {"_fn", T_OBJECT, offsetof(UnaryMeta, _fn), READONLY,
+     "The stored conversion callable"},
     {NULL},
 };
 
-static PyTypeObject Serializer_Type = {
+#define UNARY_META_TYPE(tp_name_, doc_) \
+    { \
+        PyVarObject_HEAD_INIT(NULL, 0) \
+        .tp_name = tp_name_, \
+        .tp_doc = doc_, \
+        .tp_basicsize = sizeof(UnaryMeta), \
+        .tp_itemsize = 0, \
+        .tp_new = UnaryMeta_new, \
+        .tp_call = UnaryMeta_tp_call, \
+        .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_BASETYPE, \
+        .tp_clear = (inquiry)UnaryMeta_clear, \
+        .tp_traverse = (traverseproc)UnaryMeta_traverse, \
+        .tp_dealloc = (destructor)UnaryMeta_dealloc, \
+        .tp_repr = (reprfunc)UnaryMeta_repr, \
+        .tp_richcompare = (richcmpfunc)UnaryMeta_richcompare, \
+        .tp_hash = (hashfunc)UnaryMeta_hash, \
+        .tp_methods = UnaryMeta_methods, \
+        .tp_members = UnaryMeta_members, \
+    }
+
+static PyTypeObject Validator_Type = UNARY_META_TYPE(
+    "structtype._core.Validator", Validator__doc__
+);
+static PyTypeObject Serializer_Type = UNARY_META_TYPE(
+    "structtype._core.Serializer", Serializer__doc__
+);
+
+/*************************************************************************
+ * Internal Codec                                                        *
+ *************************************************************************/
+
+/* TypeNode detail combining the decode and encode callables for one type.
+ * Not exposed to Python. */
+typedef struct {
+    PyObject_HEAD
+    PyObject *load;
+    PyObject *dump;
+} Codec;
+
+static PyTypeObject Codec_Type;
+
+static PyObject *
+Codec_New(PyObject *load, PyObject *dump) {
+    Codec *self = PyObject_New(Codec, &Codec_Type);
+    if (self == NULL) return NULL;
+    self->load = Py_XNewRef(load);
+    self->dump = Py_XNewRef(dump);
+    return (PyObject *)self;
+}
+
+static void
+Codec_dealloc(Codec *self) {
+    Py_XDECREF(self->load);
+    Py_XDECREF(self->dump);
+    PyObject_Free(self);
+}
+
+static PyTypeObject Codec_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "structtype._core.Serializer",
-    .tp_doc = Serializer__doc__,
-    .tp_basicsize = sizeof(Serializer),
+    .tp_name = "structtype._core.Codec",
+    .tp_basicsize = sizeof(Codec),
     .tp_itemsize = 0,
-    .tp_new = Serializer_new,
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
-    .tp_clear = (inquiry)Serializer_clear,
-    .tp_traverse = (traverseproc)Serializer_traverse,
-    .tp_dealloc = (destructor) Serializer_dealloc,
-    .tp_repr = (reprfunc)Serializer_repr,
-    .tp_richcompare = (richcmpfunc)Serializer_richcompare,
-    .tp_hash = (hashfunc)Serializer_hash,
-    .tp_methods = Serializer_methods,
-    .tp_members = Serializer_members,
+    .tp_dealloc = (destructor)Codec_dealloc,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
 };
 
 /*************************************************************************
@@ -5468,7 +5542,8 @@ typenode_simple_repr(TypeNode *self) {
 }
 
 typedef struct {
-    PyObject *serializer;  /* the Serializer carrying load/dump, or NULL */
+    PyObject *validator;  /* the Validator instance, or NULL */
+    PyObject *serializer;  /* the Serializer instance, or NULL */
     PyObject *user_constraint;  /* the Constraint instance (never ._fn), or NULL */
 } Constraints;
 
@@ -5508,7 +5583,7 @@ typedef struct {
     double c_float_max;
     double c_float_multiple_of;
     PyObject *c_str_search;
-    PyObject *serializer_obj;  /* Serializer* with load/dump, or NULL */
+    PyObject *codec_obj;  /* internal Codec with load/dump, or NULL */
     PyObject *user_constr_callable;  /* owned: `_fn` of an exact-base `Constraint` (dispatch skips tp_call), or the instance for Python subclasses; NULL if unregistered */
     Py_ssize_t c_str_min_length;
     Py_ssize_t c_str_max_length;
@@ -5523,6 +5598,7 @@ typedef struct {
 static MS_INLINE bool
 constraints_is_empty(Constraints *self) {
     return (
+        self->validator == NULL &&
         self->serializer == NULL &&
         self->user_constraint == NULL
     );
@@ -5621,30 +5697,40 @@ typenode_collect_constraints(
     if (constraints == NULL) return 0;
     if (constraints_is_empty(constraints)) return 0;
 
-    /* Serializers are not supported on bare `None` or on native types such as
-     * int, str, etc.  `None` in a union (e.g. `Optional[datetime]`) is fine. */
-    if (constraints->serializer != NULL) {
+    /* Validators and serializers are not supported on bare `None` or on
+     * native types such as int, str, etc. `None` in a union (e.g.
+     * `Optional[datetime]`) is fine. */
+    if (constraints->validator != NULL || constraints->serializer != NULL) {
+        const char *name = (constraints->validator != NULL)
+            ? "Validator" : "Serializer";
         if (state->types == MS_TYPE_NONE) {
             PyErr_Format(
                 PyExc_TypeError,
-                "`Serializer(load=...)`/`Serializer(dump=...)` can not be "
-                "used on `None` type - type `%R` is invalid",
-                obj
+                "%s can not be used on `None` type - type `%R` is invalid",
+                name, obj
             );
             return -1;
         }
         if (state->types & MS_SERIALIZER_BLOCKED_TYPES) {
             PyErr_Format(
                 PyExc_TypeError,
-                "`Serializer(load=...)`/`Serializer(dump=...)` can not be "
-                "used on native types - type `%R` is invalid",
-                obj
+                "%s can not be used on native types - type `%R` is invalid",
+                name, obj
             );
             return -1;
         }
-        state->types |= MS_CONSTR_CODEC;
-        Py_INCREF(constraints->serializer);
-        state->serializer_obj = constraints->serializer;
+        PyObject *load = NULL, *dump = NULL;
+        if (constraints->validator != NULL) {
+            load = ((UnaryMeta *)constraints->validator)->_fn;
+        }
+        if (constraints->serializer != NULL) {
+            dump = ((UnaryMeta *)constraints->serializer)->_fn;
+        }
+        if (load != NULL || dump != NULL) {
+            state->types |= MS_CONSTR_CODEC;
+            state->codec_obj = Codec_New(load, dump);
+            if (state->codec_obj == NULL) return -1;
+        }
     }
 
     /* Fast `Constraint` subclasses lower into the same constraint machinery as
@@ -5938,8 +6024,8 @@ typenode_from_collect_state(TypeNodeCollectState *state) {
         out->details[e_ind++].pointer = info;
     }
     if (state->types & MS_CONSTR_CODEC) {
-        Py_INCREF(state->serializer_obj);
-        out->details[e_ind++].pointer = state->serializer_obj;
+        Py_INCREF(state->codec_obj);
+        out->details[e_ind++].pointer = state->codec_obj;
     }
     if (state->types & MS_CONSTR_USER) {
         Py_INCREF(state->user_constr_callable);
@@ -6735,7 +6821,7 @@ typenode_collect_clear_state(TypeNodeCollectState *state) {
     Py_CLEAR(state->literal_str_values);
     Py_CLEAR(state->literal_str_lookup);
     Py_CLEAR(state->c_str_search);
-    Py_CLEAR(state->serializer_obj);
+    Py_CLEAR(state->codec_obj);
     Py_CLEAR(state->user_constr_callable);
     state->constr_mask = 0;
 }
@@ -6794,8 +6880,33 @@ typenode_origin_args_metadata(
                 if (metadata == NULL) goto error;
                 for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(metadata); i++) {
                     PyObject *annot = PyTuple_GET_ITEM(metadata, i);
-                    if (Py_TYPE(annot) == &Serializer_Type) {
-                        Serializer *ser = (Serializer *)annot;
+                    if (Py_TYPE(annot) == &Validator_Type) {
+                        if (constraints->validator != NULL) {
+                            PyErr_Format(
+                                PyExc_TypeError,
+                                "Multiple `Validator` annotations found, "
+                                "type `%R` is invalid",
+                                obj
+                            );
+                            Py_DECREF(metadata);
+                            goto error;
+                        }
+                        if (!ms_is_single_custom_type(origin, state->mod)) {
+                            PyErr_Format(
+                                PyExc_TypeError,
+                                "`Validator` can not be used on native "
+                                "types - type `%R` is invalid",
+                                origin
+                            );
+                            Py_DECREF(metadata);
+                            goto error;
+                        }
+                        if (((UnaryMeta *)annot)->_fn == NULL) {
+                            continue;
+                        }
+                        constraints->validator = annot;
+                    }
+                    else if (Py_TYPE(annot) == &Serializer_Type) {
                         if (constraints->serializer != NULL) {
                             PyErr_Format(
                                 PyExc_TypeError,
@@ -6809,18 +6920,17 @@ typenode_origin_args_metadata(
                         if (!ms_is_single_custom_type(origin, state->mod)) {
                             PyErr_Format(
                                 PyExc_TypeError,
-                                "`Serializer(load=...)`/`Serializer(dump=...)` "
-                                "can not be used on native types - type `%R` "
-                                "is invalid",
+                                "`Serializer` can not be used on native "
+                                "types - type `%R` is invalid",
                                 origin
                             );
                             Py_DECREF(metadata);
                             goto error;
                         }
-                        if (ser->load == NULL && ser->dump == NULL) {
+                        if (((UnaryMeta *)annot)->_fn == NULL) {
                             continue;
                         }
-                        constraints->serializer = (PyObject *)ser;
+                        constraints->serializer = annot;
                     }
                     else if (PyObject_TypeCheck(annot, (PyTypeObject *)&Constraint_Type)) {
                         if (constraints->user_constraint != NULL) {
@@ -8305,8 +8415,8 @@ done:
     return out;
 }
 
-/* Add `dump` for `base_type` to a per-field Serializer map, erroring when the same
- * base type is registered with a different `dump` within one field. */
+/* Add `dump` for `base_type` to a per-field Serializer map, erroring when the
+ * same base type is registered with a different `dump` within one field. */
 static int
 codec_map_set(PyObject *codecs, PyObject *base_type, PyObject *dump, PyObject *ctx) {
     PyObject *existing = PyDict_GetItem(codecs, base_type);
@@ -8314,7 +8424,7 @@ codec_map_set(PyObject *codecs, PyObject *base_type, PyObject *dump, PyObject *c
         if (existing != dump) {
             PyErr_Format(
                 PyExc_TypeError,
-                "`Serializer(dump=...)` codecs for type `%R` conflict within a "
+                "`Serializer` codecs for type `%R` conflict within a "
                 "single field - type `%R` is invalid",
                 base_type, ctx
             );
@@ -8472,9 +8582,9 @@ validate_fast_validator_kind(
 }
 
 /* Recursively walk an annotation, enforcing composition rules (at most one
- * Field, Serializer, and Constraint per Annotated position), validating
- * Constraint-vs-type-kind applicability, and collecting Serializer.dump
- * Serializers into a per-field Serializer map. */
+ * Field, Validator, Serializer, and Constraint per Annotated position),
+ * validating Constraint-vs-type-kind applicability, and collecting
+ * Serializer dump callables into a per-field map. */
 static int
 codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyObject *ctx) {
     PyObject *t = ann;
@@ -8483,6 +8593,7 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
 
     /* Composition tracking across nested Annotated wrappers at this position. */
     int n_fields = 0;
+    int n_validator_annotations = 0;
     int n_serializers = 0;
     int n_validators = 0;
     PyObject *user_constr_obj = NULL;
@@ -8513,6 +8624,38 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     goto error;
                 }
             }
+            else if (Py_TYPE(item) == &Validator_Type) {
+                n_validator_annotations++;
+                if (n_validator_annotations > 1) {
+                    PyErr_Format(
+                        PyExc_TypeError,
+                        "Multiple `Validator` annotations found, "
+                        "type `%R` is invalid",
+                        ctx
+                    );
+                    Py_DECREF(metadata);
+                    Py_DECREF(origin);
+                    goto error;
+                }
+                if (codec_require_concrete_type(
+                        "`Validator`", origin, mod
+                    ) < 0) {
+                    Py_DECREF(metadata);
+                    Py_DECREF(origin);
+                    goto error;
+                }
+                if (!ms_is_single_custom_type(origin, mod)) {
+                    PyErr_Format(
+                        PyExc_TypeError,
+                        "`Validator` can not be used on native types - "
+                        "type `%R` is invalid",
+                        origin
+                    );
+                    Py_DECREF(metadata);
+                    Py_DECREF(origin);
+                    goto error;
+                }
+            }
             else if (Py_TYPE(item) == &Serializer_Type) {
                 n_serializers++;
                 if (n_serializers > 1) {
@@ -8526,40 +8669,33 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     Py_DECREF(origin);
                     goto error;
                 }
-                Serializer *serializer = (Serializer *)item;
+                PyObject *dump = ((UnaryMeta *)item)->_fn;
                 if (codec_require_concrete_type(
-                        "`Serializer(load=...)`/`Serializer(dump=...)`",
-                        origin, mod
+                        "`Serializer`", origin, mod
                     ) < 0) {
                     Py_DECREF(metadata);
                     Py_DECREF(origin);
                     goto error;
                 }
-                if (
-                    serializer->dump == NULL &&
-                    serializer->load == NULL &&
-                    ms_is_single_custom_type(origin, mod)
-                ) {
+                if (dump == NULL && ms_is_single_custom_type(origin, mod)) {
                     continue;
                 }
                 if (!ms_is_single_custom_type(origin, mod)) {
                     PyErr_Format(
                         PyExc_TypeError,
-                        "`Serializer(load=...)`/`Serializer(dump=...)` codecs can "
-                        "not be used on native types - type `%R` is invalid",
+                        "`Serializer` can not be used on native types - "
+                        "type `%R` is invalid",
                         origin
                     );
                     Py_DECREF(metadata);
                     Py_DECREF(origin);
                     goto error;
                 }
-                if (serializer->dump != NULL) {
+                if (dump != NULL) {
                     /* Keys are normalized to the runtime class (via
                      * codec_member_key) so codecs_lookup() can match. */
                     PyObject *codec_key = codec_member_key(origin, mod);
-                    int rc = codec_map_set(
-                        codecs, codec_key, serializer->dump, ctx
-                    );
+                    int rc = codec_map_set(codecs, codec_key, dump, ctx);
                     Py_DECREF(codec_key);
                     if (rc < 0) {
                         Py_DECREF(metadata);
@@ -11095,7 +11231,7 @@ PyDoc_STRVAR(Struct_check_types__doc__,
 "This is a pure type-check: unlike ``struct_validate``, no conversion is\n"
 "performed.  Raises a ``ValidationError`` if any field's value does not\n"
 "match its declared type.  If the value is not already an instance of the\n"
-"declared custom type, the error is raised immediately (``Serializer.load``\n"
+"declared custom type, the error is raised immediately (``Validator``\n"
 "and protocol fallbacks are skipped).  Any annotated ``Constraint`` is still\n"
 "called on correctly-typed values.\n"
 "\n"
@@ -12552,11 +12688,11 @@ ms_decode_custom(PyObject *obj, TypeNode* type, PathNode *path) {
         custom_cls = custom_obj;
     }
 
-    /* Serializer (Annotated[X, Serializer(load=...)]) takes precedence over the
+    /* Validator (Annotated[X, Validator(...)]) takes precedence over the
      * protocol fallback chain, but only when the value isn't already the type. */
     if (type->types & MS_CONSTR_CODEC) {
-        Serializer *serializer = (Serializer *)TypeNode_get_codec(type);
-        if (serializer->load != NULL) {
+        Codec *codec = (Codec *)TypeNode_get_codec(type);
+        if (codec->load != NULL) {
             int is_inst = PyObject_IsInstance(out, custom_cls);
             if (is_inst < 0) {
                 Py_DECREF(out);
@@ -12564,7 +12700,7 @@ ms_decode_custom(PyObject *obj, TypeNode* type, PathNode *path) {
                 return NULL;
             }
             if (!is_inst) {
-                PyObject *temp = PyObject_CallOneArg(serializer->load, out);
+                PyObject *temp = PyObject_CallOneArg(codec->load, out);
                 Py_DECREF(out);
                 if (temp == NULL) {
                     ms_maybe_wrap_validation_error(path);
@@ -15692,7 +15828,7 @@ json_encode_list(EncoderState *self, PyObject *obj)
     int status = -1;
     for (Py_ssize_t i = 0; i < size; i++) {
         /* Encoding an item can run arbitrary user code (struct_dump,
-         * Serializer.dump, model_dump, ...). That code may clear or trim the
+         * Serializer, model_dump, ...). That code may clear or trim the
          * list, freeing `ob_item` and dropping the remaining elements. Re-read
          * both after every element instead of iterating a stale snapshot. */
         if (MS_UNLIKELY(PyList_GET_SIZE(obj) <= i)) {
@@ -16402,7 +16538,7 @@ json_encode_uncommon(EncoderState *self, PyTypeObject *type, PyObject *obj) {
 
 /* Encode a non-scalar value. The caller keeps a strong reference to `obj` for
  * the duration: these paths can run arbitrary user code (`struct_dump`,
- * `Serializer.dump`, `model_dump`, ...) which may drop the last reference the
+ * `Serializer`, `model_dump`, ...) which may drop the last reference the
  * surrounding container held to the value being encoded. */
 static MS_INLINE int
 json_encode_non_scalar(EncoderState *self, PyTypeObject *type, PyObject *obj)
@@ -17399,11 +17535,11 @@ json_decode_dict_key_fallback(
     if (MS_UNLIKELY(type->types & MS_CONSTR_CODEC) &&
         !(type->types & (MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC)))
     {
-        Serializer *serializer = (Serializer *)TypeNode_get_codec(type);
-        if (serializer->load != NULL) {
+        Codec *codec = (Codec *)TypeNode_get_codec(type);
+        if (codec->load != NULL) {
             PyObject *out = ms_unicode_from_view(view, size, is_ascii);
             if (out == NULL) return NULL;
-            PyObject *key = PyObject_CallOneArg(serializer->load, out);
+            PyObject *key = PyObject_CallOneArg(codec->load, out);
             Py_DECREF(out);
             if (key == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -18834,9 +18970,9 @@ json_decode(
         if (obj == Py_None && (type->types & MS_TYPE_NONE)) {
             return obj;
         }
-        Serializer *serializer = (Serializer *)TypeNode_get_codec(type);
-        if (serializer->load != NULL) {
-            PyObject *temp = PyObject_CallOneArg(serializer->load, obj);
+        Codec *codec = (Codec *)TypeNode_get_codec(type);
+        if (codec->load != NULL) {
+            PyObject *temp = PyObject_CallOneArg(codec->load, obj);
             Py_DECREF(obj);
             if (temp == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -20037,7 +20173,7 @@ dump_obj(DumpState *self, PyObject *obj, bool is_key) {
         goto builtin;
     }
     /* Non-scalar conversions may run arbitrary user code (`struct_dump`,
-     * `model_dump`, `Serializer.dump`, ...) which can drop the last reference
+     * `model_dump`, `Serializer`, ...) which can drop the last reference
      * held by the surrounding container. Keep the value alive while it is
      * being converted. */
     Py_INCREF(obj);
@@ -21795,7 +21931,7 @@ Lookup_union_contains_type(Lookup *lookup, PyTypeObject *cls) {
 }
 
 /* Whether `obj` is already an acceptable instance for `type`.  Used to skip a
- * `Serializer.load` callback on the codec fast path, and to short-circuit
+ * `Validator` callback on the codec fast path, and to short-circuit
  * `validate_other`.  Both sites must agree on what counts as an instance. */
 static MS_INLINE bool
 ms_typenode_accepts_instance(TypeNode *type, PyObject *obj, StructspecState *mod) {
@@ -22165,9 +22301,9 @@ validate_obj(
                     ms_maybe_wrap_validation_error(path);
                     return NULL;
                 }
-                Serializer *serializer = (Serializer *)TypeNode_get_codec(type);
-                if (serializer->load != NULL) {
-                    PyObject *temp = PyObject_CallOneArg(serializer->load, obj);
+                Codec *codec = (Codec *)TypeNode_get_codec(type);
+                if (codec->load != NULL) {
+                    PyObject *temp = PyObject_CallOneArg(codec->load, obj);
                     if (temp == NULL) {
                         ms_maybe_wrap_validation_error(path);
                         return NULL;
@@ -22295,8 +22431,8 @@ Struct_dump_json(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObje
             if (PyUnicode_CompareWithASCIIString(name, "enc_hook") == 0) {
                 return PyErr_Format(PyExc_TypeError,
                     "`enc_hook` has been removed; use "
-                    "`Annotated[T, Serializer(dump=...)]` or a `struct_dump` method "
-                    "on the custom type instead");
+                    "`Annotated[T, Validator(...), Serializer(...)]` or a "
+                    "`struct_dump` method on the custom type instead");
             }
         }
     }
@@ -23044,7 +23180,11 @@ PyInit__core(void)
         return NULL;
     if (PyType_Ready(&Field_Type) < 0)
         return NULL;
+    if (PyType_Ready(&Validator_Type) < 0)
+        return NULL;
     if (PyType_Ready(&Serializer_Type) < 0)
+        return NULL;
+    if (PyType_Ready(&Codec_Type) < 0)
         return NULL;
     if (PyType_Ready(&Constraint_Type) < 0)
         return NULL;
@@ -23089,6 +23229,8 @@ PyInit__core(void)
     if (PyModule_AddObjectRef(m, "Factory", (PyObject *)&Factory_Type) < 0)
         return NULL;
     if (PyModule_AddObjectRef(m, "Field", (PyObject *)&Field_Type) < 0)
+        return NULL;
+    if (PyModule_AddObjectRef(m, "Validator", (PyObject *)&Validator_Type) < 0)
         return NULL;
     if (PyModule_AddObjectRef(m, "Serializer", (PyObject *)&Serializer_Type) < 0)
         return NULL;

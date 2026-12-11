@@ -33,8 +33,8 @@ the ``Field`` and ``Constraint`` instances it contains.
 
     ``from __future__ import annotations`` is fully supported — lazy string
     annotations are resolved at class creation, so ``Field`` metadata,
-    ``Constraint`` constraints and ``Serializer`` objects work exactly as with
-    eager annotations. Forward references that can't be resolved at class
+    ``Constraint`` constraints, ``Validator`` loaders, and ``Serializer``
+    converters work exactly as with eager annotations. Forward references that can't be resolved at class
     creation (e.g. self-referential types) are left for the decode-time
     resolver.
 
@@ -122,19 +122,19 @@ another kind (e.g. a ``Field``) where it's used:
       ...
     structtype.ValidationError: must be non-negative - at `$.z`
 
-At most one ``Field``, one ``Serializer``, and one ``Constraint`` may apply to a
-single field, across all nesting levels. Using two of the same kind (e.g. two
-``Field`` wrappers) raises a ``TypeError``.
+At most one ``Field``, one ``Validator``, one ``Serializer``, and one
+``Constraint`` may apply to a single field, across all nesting levels. Using
+two of the same kind (e.g. two ``Field`` wrappers) raises a ``TypeError``.
 
 .. _annotated-placement-rule:
 
-A ``Serializer`` or ``Constraint`` must be attached to a concrete type inside
-``Annotated``. Attaching one directly to a union or optional type (e.g.
-``Annotated[int | None, Constraint(...)]``) raises a ``TypeError`` at class
-creation for `structtype.Struct`, or at construction for
-`structtype.StructAdapter`. To make such a field optional, union the
+A ``Validator``, ``Serializer``, or ``Constraint`` must be attached to a
+concrete type inside ``Annotated``. Attaching one directly to a union or
+optional type (e.g. ``Annotated[int | None, Constraint(...)]``) raises a
+``TypeError`` at class creation for `structtype.Struct`, or at construction
+for `structtype.StructAdapter`. To make such a field optional, union the
 *annotated* member with ``None``: ``Annotated[T, Constraint(...)] | None``. A
-``None`` value bypasses the Serializer (``load`` is not called).
+``None`` value bypasses the Validator.
 
 The following constraints are supported:
 

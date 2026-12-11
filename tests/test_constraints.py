@@ -14,6 +14,7 @@ from structtype import (
     Field,
     NumericConstraint,
     Serializer,
+    Validator,
     StrConstraint,
     TimezoneConstraint,
 )
@@ -382,27 +383,28 @@ class TestConstraintBaseMetaObject:
 
 class TestSerializerMetaObject:
     def test_init_dump_validate(self):
-        s = Serializer(dump=lambda c: (c.real, c.imag), load=lambda o: complex(*o))
-        assert callable(s.dump)
-        assert callable(s.load)
+        load = lambda o: complex(*o)  # noqa: E731
+        dump = lambda c: (c.real, c.imag)  # noqa: E731
+        v = Validator(load)
+        s = Serializer(dump)
+        assert v._fn is load
+        assert s._fn is dump
 
     def test_only_dump(self):
-        s = Serializer(dump=repr)
-        assert callable(s.dump)
-        assert s.load is None
+        s = Serializer(repr)
+        assert s._fn is repr
 
     def test_only_load(self):
-        s = Serializer(load=complex)
-        assert s.dump is None
-        assert callable(s.load)
+        s = Validator(complex)
+        assert s._fn is complex
 
     def test_non_callable_dump(self):
         with pytest.raises(TypeError):
-            Serializer(dump=42)
+            Serializer(42)
 
     def test_non_callable_load(self):
         with pytest.raises(TypeError):
-            Serializer(load="nope")
+            Validator("nope")
 
     def test_repr_roundtrip(self):
         def dump(c):
@@ -411,31 +413,28 @@ class TestSerializerMetaObject:
         def load(o):
             return complex(*o)
 
-        s = Serializer(dump=dump, load=load)
-        r = repr(s)
-        assert "dump=" in r and "load=" in r
+        assert "_fn=" in repr(Validator(load))
+        assert "_fn=" in repr(Serializer(dump))
 
     def test_repr_only_dump(self):
-        assert repr(Serializer(dump=str)) == "structtype.Serializer(dump=<class 'str'>)"
+        assert repr(Serializer(str)) == "structtype.Serializer(_fn=<class 'str'>)"
 
     def test_repr_only_load(self):
-        assert (
-            repr(Serializer(load=int)) == "structtype.Serializer(load=<class 'int'>)"
-        )
+        assert repr(Validator(int)) == "structtype.Validator(_fn=<class 'int'>)"
 
     def test_rich_repr_only_dump(self):
-        s = Serializer(dump=str)
-        assert s.__rich_repr__() == [("dump", str)]
+        s = Serializer(str)
+        assert s.__rich_repr__() == [("_fn", str)]
 
     def test_equality(self):
-        a = Serializer(dump=repr)
-        b = Serializer(dump=repr)
+        a = Serializer(repr)
+        b = Serializer(repr)
         assert a == b
         assert hash(a) == hash(b)
 
     def test_inequality(self):
-        assert_ne(Serializer(dump=str), Serializer(load=int))
-        assert_ne(Serializer(dump=str), None)
+        assert_ne(Serializer(str), Validator(int))
+        assert_ne(Serializer(str), None)
 
 
 class TestJSONDecoderMetaObject:

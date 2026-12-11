@@ -17,6 +17,7 @@ from structtype import (
     Field,
     NumericConstraint,
     Serializer,
+    Validator,
     StrConstraint,
     Struct,
     StructAdapter,
@@ -39,41 +40,33 @@ def g(x):
 class TestSerializer:
     def test_empty(self):
         s = Serializer()
-        assert s.load is None
-        assert s.dump is None
+        assert s._fn is None
+        assert s(1) == 1
 
-    def test_load_only(self):
-        s = Serializer(load=f)
-        assert s.load is f
-        assert s.dump is None
+    def test_validator(self):
+        s = Validator(f)
+        assert s._fn is f
+        assert s(1) == 1
 
-    def test_dump_only(self):
-        s = Serializer(dump=g)
-        assert s.load is None
-        assert s.dump is g
-
-    def test_both(self):
-        s = Serializer(load=f, dump=g)
-        assert s.load is f
-        assert s.dump is g
+    def test_serializer(self):
+        s = Serializer(g)
+        assert s._fn is g
+        assert s(1) == 1
 
     def test_explicit_none(self):
-        s = Serializer(load=None, dump=None)
-        assert s.load is None
-        assert s.dump is None
+        assert Validator(None)._fn is None
+        assert Serializer(None)._fn is None
 
-    @pytest.mark.parametrize("kwargs", [{"load": 1}, {"dump": "x"}, {"load": object()}])
-    def test_not_callable(self, kwargs):
-        with pytest.raises(TypeError):
-            Serializer(**kwargs)
+    @pytest.mark.parametrize("ann", [Validator, Serializer])
+    @pytest.mark.parametrize("value", [1, "x", object()])
+    def test_not_callable(self, ann, value):
+        with pytest.raises(TypeError, match="must be callable"):
+            ann(value)
 
-    def test_positional_args_rejected(self):
+    @pytest.mark.parametrize("ann", [Validator, Serializer])
+    def test_positional_only(self, ann):
         with pytest.raises(TypeError):
-            Serializer(f)
-
-    def test_unknown_kwarg_rejected(self):
-        with pytest.raises(TypeError):
-            Serializer(load=f, bad=1)
+            ann(fn=f)
 
 
 class TestConstraint:
@@ -573,12 +566,12 @@ class TestTimezoneConstraint:
 class TestEqHashRepr:
     def test_serializer_eq_hash(self):
         assert Serializer() == Serializer()
-        assert Serializer(load=f) == Serializer(load=f)
-        assert Serializer(load=f) != Serializer(load=g)
-        assert hash(Serializer(load=f)) == hash(Serializer(load=f))
+        assert Validator(f) == Validator(f)
+        assert Validator(f) != Validator(g)
+        assert hash(Validator(f)) == hash(Validator(f))
         assert repr(Serializer()) == "structtype.Serializer()"
-        assert repr(Serializer(load=f)) == f"structtype.Serializer(load={f!r})"
-        assert Serializer(load=f).__rich_repr__() == [("load", f)]
+        assert repr(Validator(f)) == f"structtype.Validator(_fn={f!r})"
+        assert Validator(f).__rich_repr__() == [("_fn", f)]
 
     def test_validator_eq_hash(self):
         assert Constraint(f) == Constraint(f)
@@ -660,7 +653,7 @@ class TestSerializerCodecWiring:
             return Color(tuple(value))
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         out = Msg.struct_validate_json(b'{"color": [1, 2, 3]}')
         assert out.color == Color((1, 2, 3))
@@ -674,7 +667,7 @@ class TestSerializerCodecWiring:
             return Color(value)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         c = Color("red")
         out = Msg.struct_validate({"color": c})
@@ -693,7 +686,7 @@ class TestSerializerCodecWiring:
             return Color(value)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         value = Color.RED
         out = Msg.struct_validate({"color": value})
@@ -716,7 +709,7 @@ class TestSerializerCodecWiring:
             y: str
 
         class Msg(Struct):
-            value: Union[Annotated[A, Serializer(load=load)], B]
+            value: Union[Annotated[A, Validator(load)], B]
 
         a = A(1)
         out = Msg.struct_validate({"value": a})
@@ -738,7 +731,7 @@ class TestSerializerCodecWiring:
             return Color(value)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         out = Msg.struct_validate({"color": "red"})
         assert out.color is Color.RED
@@ -757,7 +750,7 @@ class TestSerializerCodecWiring:
             return Color(value)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         if from_json:
             raw = b'{"color": 1}' if enum_type is enum.IntEnum else b'{"color":"red"}'
@@ -779,7 +772,7 @@ class TestSerializerCodecWiring:
             return bytes(value)
 
         class Msg(Struct):
-            value: Annotated[bytes, Serializer(load=load)]
+            value: Annotated[bytes, Validator(load)]
 
         value = SubBytes(b"value")
         out = Msg.struct_validate({"value": value})
@@ -791,7 +784,7 @@ class TestSerializerCodecWiring:
             return Color(value.upper())
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         out = Msg.struct_validate({"color": "red"})
         assert out.color == Color("RED")
@@ -801,7 +794,7 @@ class TestSerializerCodecWiring:
             raise ValueError("bad value")
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load)]
+            color: Annotated[Color, Validator(load)]
 
         with pytest.raises(ValidationError):
             Msg.struct_validate_json(b'{"color": "red"}')
@@ -814,7 +807,7 @@ class TestSerializerCodecWiring:
             return list(color.rgb)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(dump=dump)]
+            color: Annotated[Color, Serializer(dump)]
 
         out = Msg(Color((1, 2, 3))).struct_dump_json()
         assert out == b'{"color":[1,2,3]}'
@@ -832,7 +825,7 @@ class TestSerializerCodecWiring:
             return sorted(color.rgb, reverse=True)
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load, dump=dump)]
+            color: Annotated[Color, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"color": [1, 2, 3]}')
         assert msg.color == Color((1, 2, 3))
@@ -845,7 +838,7 @@ class TestSerializerCodecWiring:
             return shade.name
 
         class Msg(Struct):
-            shade: Annotated[Shade, Serializer(dump=dump)]
+            shade: Annotated[Shade, Serializer(dump)]
 
         out = Msg.struct_validate_json(b'{"shade": {"name": "teal"}}')
         assert out.shade == Shade("teal")
@@ -858,7 +851,7 @@ class TestSerializerCodecWiring:
         with pytest.raises(TypeError, match="native types"):
 
             class Msg(Struct):
-                value: Annotated[int, Serializer(load=f)]
+                value: Annotated[int, Validator(f)]
 
     def test_native_type_rejected_in_nested_annotation_at_class_creation(self):
         def f(x):
@@ -867,14 +860,14 @@ class TestSerializerCodecWiring:
         with pytest.raises(TypeError, match="native types"):
 
             class Msg(Struct):
-                values: list[Annotated[str, Serializer(dump=str)]]
+                values: list[Annotated[str, Serializer(str)]]
 
     @pytest.mark.parametrize(
         "annotation",
         [
             Annotated[Literal[1], Serializer()],
-            Annotated[Literal["x"], Serializer(load=f)],
-            Optional[Annotated[Literal[True], Serializer(dump=g)]],
+            Annotated[Literal["x"], Validator(f)],
+            Optional[Annotated[Literal[True], Serializer(g)]],
             list[Annotated[Literal[1], Serializer()]],
         ],
     )
@@ -887,14 +880,14 @@ class TestSerializerCodecWiring:
             return x
 
         with pytest.raises(TypeError, match="native types"):
-            JSONDecoder(Annotated[int, Serializer(load=f)])
+            JSONDecoder(Annotated[int, Validator(f)])
 
     def test_native_type_rejected_in_direct_decoder_nested(self):
         def f(x):
             return x
 
         with pytest.raises(TypeError, match="native types"):
-            JSONDecoder(list[Annotated[int, Serializer(load=f)]])
+            JSONDecoder(list[Annotated[int, Validator(f)]])
 
     def test_allowed_type_serializer_at_class_creation(self):
         def load(value):
@@ -904,7 +897,7 @@ class TestSerializerCodecWiring:
             return dt.isoformat()
 
         class Msg(Struct):
-            ts: Annotated[datetime.datetime, Serializer(load=load, dump=dump)]
+            ts: Annotated[datetime.datetime, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"ts": "2024-01-15T10:30:00"}')
         assert msg.ts == datetime.datetime(2024, 1, 15, 10, 30, 0)
@@ -918,7 +911,7 @@ class TestSerializerCodecWiring:
             return str(u)
 
         class Msg(Struct):
-            ids: list[Annotated[uuid.UUID, Serializer(load=load, dump=dump)]]
+            ids: list[Annotated[uuid.UUID, Validator(load), Serializer(dump)]]
 
         msg = Msg.struct_validate_json(
             b'{"ids": ["00000000-0000-0000-0000-000000000001"]}'
@@ -930,7 +923,7 @@ class TestSerializerCodecWiring:
             return decimal.Decimal(value)
 
         dec = JSONDecoder(
-            Annotated[decimal.Decimal, Serializer(load=load)]
+            Annotated[decimal.Decimal, Validator(load)]
         )
         assert dec.decode(b'"3.14"') == decimal.Decimal("3.14")
 
@@ -944,7 +937,7 @@ class TestSerializerCodecWiring:
             return b64.b64encode(data).decode()
 
         class Msg(Struct):
-            data: Annotated[bytes, Serializer(load=load, dump=dump)]
+            data: Annotated[bytes, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"data": "aGVsbG8="}')
         assert msg.data == b"hello"
@@ -961,7 +954,7 @@ class TestSerializerCodecWiring:
             return color.value
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load, dump=dump)]
+            color: Annotated[Color, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"color": "red"}')
         assert msg.color is Color.RED
@@ -975,7 +968,7 @@ class TestSerializerCodecWiring:
 
         class Msg(Struct):
             ts: Annotated[
-                datetime.datetime, Serializer(load=load, dump=dump)
+                datetime.datetime, Validator(load), Serializer(dump)
             ] | None
 
         msg = Msg.struct_validate_json(b'{"ts": "2024-01-15T10:30:00"}')
@@ -991,7 +984,7 @@ class TestSerializerCodecWiring:
 
         class Msg(Struct):
             ts: Annotated[
-                datetime.datetime, Serializer(load=load, dump=dump)
+                datetime.datetime, Validator(load), Serializer(dump)
             ] | None
 
         msg = Msg(None)
@@ -1010,7 +1003,7 @@ class TestSerializerCodecWiring:
 
         class Msg(Struct):
             id: Annotated[
-                uuid.UUID, Serializer(load=load, dump=dump)
+                uuid.UUID, Validator(load), Serializer(dump)
             ] | None
 
         u = uuid.uuid4()
@@ -1033,7 +1026,7 @@ class TestSerializerCodecWiring:
 
         class Msg(Struct):
             data: Annotated[
-                bytes, Serializer(load=load, dump=dump)
+                bytes, Validator(load), Serializer(dump)
             ] | None
 
         msg = Msg(b"hello")
@@ -1053,7 +1046,7 @@ class TestSerializerCodecWiring:
 
         class Msg(Struct):
             ts: Annotated[
-                datetime.datetime, Serializer(load=load, dump=dump)
+                datetime.datetime, Validator(load), Serializer(dump)
             ] | None
 
         dt = datetime.datetime(2024, 1, 15, 10, 30, 0)
@@ -1069,7 +1062,7 @@ class TestSerializerCodecWiring:
 
         with pytest.raises(TypeError, match="native types"):
             class Msg(Struct):
-                v: Annotated[int, Serializer(load=f)] | None
+                v: Annotated[int, Validator(f)] | None
 
     @pytest.mark.parametrize(
         "annotation",
@@ -1079,8 +1072,8 @@ class TestSerializerCodecWiring:
             Annotated[float, Serializer()],
             Annotated[bool, Serializer()],
             Annotated[Literal[1], Serializer()],
-            Annotated[Literal["x"], Serializer(load=f)],
-            Annotated[Literal[True], Serializer(dump=g)],
+            Annotated[Literal["x"], Validator(f)],
+            Annotated[Literal[True], Serializer(g)],
             Optional[Annotated[Literal[1], Serializer()]],
             list[Annotated[Literal[1], Serializer()]],
         ],
@@ -1094,13 +1087,13 @@ class TestSerializerCodecWiring:
         but `type(None)` is a custom type and is accepted."""
         pass  # type(None) is NoneType, a custom type — allowed
 
-    def test_multiple_serializers_in_one_position_rejected(self):
+    def test_multiple_validators_in_one_position_rejected(self):
         def f(x):
             return x
 
         # Class creation tolerates it for now; the lazy decoder build rejects.
-        with pytest.raises(TypeError, match="Multiple `Serializer` annotations"):
-            JSONDecoder(Annotated[Color, Serializer(load=f), Serializer(load=f)])
+        with pytest.raises(TypeError, match="Multiple `Validator` annotations"):
+            JSONDecoder(Annotated[Color, Validator(f), Validator(f)])
 
     def test_serializer_without_callables_ignored(self):
         # An empty Serializer remains inert on supported custom types.
@@ -1126,7 +1119,7 @@ class TestSerializerCodecWiring:
             return list(color.rgb)
 
         class Msg(Struct):
-            colors: list[Annotated[Color, Serializer(load=load, dump=dump)]]
+            colors: list[Annotated[Color, Validator(load), Serializer(dump)]]
 
         msg = Msg.struct_validate_json(b'{"colors": [[1, 2], [3, 4]]}')
         assert msg.colors == [Color((1, 2)), Color((3, 4))]
@@ -1140,7 +1133,7 @@ class TestSerializerCodecWiring:
             return color.rgb
 
         class Msg(Struct):
-            by_name: dict[str, Annotated[Color, Serializer(load=load, dump=dump)]]
+            by_name: dict[str, Annotated[Color, Validator(load), Serializer(dump)]]
 
         msg = Msg.struct_validate_json(b'{"by_name": {"a": "red", "b": "blue"}}')
         assert msg.by_name == {"a": Color("red"), "b": Color("blue")}
@@ -1159,7 +1152,7 @@ class TestFutureAnnotations:
         source = """
         from __future__ import annotations
         from typing import Annotated
-        from structtype import Struct, Serializer
+        from structtype import Struct, Serializer, Validator
 
         class Color:
             def __init__(self, rgb):
@@ -1176,7 +1169,7 @@ class TestFutureAnnotations:
             return Color(tuple(v))
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(dump=dump, load=load)]
+            color: Annotated[Color, Validator(load), Serializer(dump)]
         """
         with temp_module(source) as mod:
             out = mod.Msg.struct_validate({"color": [1, 2, 3]})
@@ -1307,14 +1300,14 @@ class TestStructAdapterSerializerRejection:
             return x
 
         with pytest.raises(TypeError, match="not supported on StructAdapter"):
-            StructAdapter(Annotated[list[int], Serializer(load=f)])
+            StructAdapter(Annotated[list[int], Validator(f)])
 
     def test_rejects_dump(self):
         def g(x):
             return x
 
         with pytest.raises(TypeError, match="not supported on StructAdapter"):
-            StructAdapter(Annotated[list[int], Serializer(dump=g)])
+            StructAdapter(Annotated[list[int], Serializer(g)])
 
     def test_accepts_non_codec_annotations(self):
         ta = StructAdapter(Annotated[list[int], CollectionConstraint(min_length=1)])
@@ -1593,7 +1586,7 @@ class TestUserConstraintInvocation:
             order.append(("check", color))
 
         class Msg(Struct):
-            color: Annotated[Color, Serializer(load=load), Constraint(check)]
+            color: Annotated[Color, Validator(load), Constraint(check)]
 
         out = Msg.struct_validate_json(b'{"color": [1, 2]}')
         assert out.color == Color((1, 2))
@@ -1759,7 +1752,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             struct_config = StructConfig(check_types_on_init=True)
@@ -1777,7 +1770,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             struct_config = StructConfig(check_types_on_init=True)
@@ -1794,7 +1787,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             c: Annotated[Color, ser]
@@ -1829,7 +1822,7 @@ class TestValidateSelfCheckTypesOnly:
 
         class Ex(Struct):
             struct_config = StructConfig(check_types_on_init=True)
-            c: Optional[Annotated[Color, Serializer(load=Color)]]
+            c: Optional[Annotated[Color, Validator(Color)]]
 
         # None is valid for Optional[Color]
         Ex(None).struct_check_types()
@@ -1843,7 +1836,7 @@ class TestValidateSelfCheckTypesOnly:
 
         class Ex(Struct):
             struct_config = StructConfig(check_types_on_init=True)
-            c: Annotated[Color, Serializer(load=Color), Constraint(lambda v: seen.append(v.v))]
+            c: Annotated[Color, Validator(Color), Constraint(lambda v: seen.append(v.v))]
 
         Ex(Color("ok"))
         assert seen == ["ok"]  # called once during construction
@@ -1856,7 +1849,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             c: Annotated[Color, ser]
@@ -1872,7 +1865,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             c: Annotated[Color, ser]
@@ -1887,7 +1880,7 @@ class TestValidateSelfCheckTypesOnly:
             def __init__(self, v):
                 self.v = v
 
-        ser = Serializer(load=lambda s: (calls.append("load"), Color(s))[1])
+        ser = Validator(lambda s: (calls.append("load"), Color(s))[1])
 
         class Ex(Struct):
             struct_config = StructConfig(check_types_on_init=True)
@@ -1907,7 +1900,7 @@ class TestValidateSelfCheckTypesOnly:
             return v
 
         class Ex(Struct):
-            s: Annotated[set[int], Serializer(load=load)]
+            s: Annotated[set[int], Validator(load)]
 
         ex = Ex({1, 2})
         ex.struct_check_types()
@@ -1934,7 +1927,7 @@ class TestCompositionRules:
 
         with pytest.raises(TypeError, match="Multiple `Serializer` annotations"):
             class Bad(Struct):
-                x: Annotated[Color, Serializer(load=f), Serializer(dump=f)]
+                x: Annotated[Color, Serializer(f), Serializer(f)]
 
     def test_serializer_on_multi_member_union_rejected(self):
         def load(value):
@@ -1943,7 +1936,7 @@ class TestCompositionRules:
         with pytest.raises(TypeError, match="concrete type"):
 
             class Bad(Struct):
-                x: Annotated[Color | datetime.date, Serializer(load=load)]
+                x: Annotated[Color | datetime.date, Validator(load)]
 
     def test_serializer_on_optional_rejected(self):
         def load(value):
@@ -1952,7 +1945,7 @@ class TestCompositionRules:
         with pytest.raises(TypeError, match="concrete type"):
 
             class Bad(Struct):
-                x: Annotated[Optional[set[int]], Serializer(load=load)]
+                x: Annotated[Optional[set[int]], Validator(load)]
 
     def test_empty_serializer_on_optional_rejected(self):
         with pytest.raises(TypeError, match="concrete type"):
@@ -1978,7 +1971,7 @@ class TestCompositionRules:
             return v
 
         class Good(Struct):
-            x: Annotated[Color, Field(title="x"), Serializer(dump=dump), Constraint(fn)]
+            x: Annotated[Color, Field(title="x"), Serializer(dump), Constraint(fn)]
 
         assert Good.__struct_fields__ == ("x",)
 
@@ -1994,7 +1987,7 @@ class TestCompositionRules:
 
         class Good(Struct):
             x: Annotated[
-                Color, Field(title="x"), Serializer(load=load, dump=dump), Constraint(fn)
+                Color, Field(title="x"), Validator(load), Serializer(dump), Constraint(fn)
             ]
 
         assert Good.__struct_fields__ == ("x",)
@@ -2114,7 +2107,7 @@ class TestConstraintApplicability:
             return list(c.rgb)
 
         class Base(Struct):
-            color: Annotated[Color, Serializer(dump=dump)]
+            color: Annotated[Color, Serializer(dump)]
 
         class Sub(Base):
             extra: int = 0
@@ -2133,7 +2126,7 @@ class TestConstraintApplicability:
         class Good(Struct):
             x: Annotated[
                 Color,
-                Serializer(load=load, dump=dump),
+                Validator(load), Serializer(dump),
                 Constraint(lambda v: None),
             ]
 
@@ -2146,7 +2139,7 @@ class TestConstraintApplicability:
         and constraints apply to the loaded value."""
         ann = Annotated[
             bytes,
-            Serializer(load=lambda s: s.encode(), dump=lambda b: b.decode()),
+            Validator(lambda s: s.encode()), Serializer(lambda b: b.decode()),
             BytesConstraint(min_length=2, max_length=4),
         ]
 
@@ -2192,10 +2185,10 @@ class TestNativeSubclassCodecs:
                     return value
                 return cls.strptime(value, self.FMT)
 
-        ser = Serializer(dump=lambda d: d.strftime(self.FMT), load=EuroDT.parse)
+        ser = Validator(EuroDT.parse), Serializer(lambda d: d.strftime(self.FMT))
 
         class Event(Struct):
-            when: Annotated[EuroDT, ser]
+            when: Annotated[EuroDT, *ser]
 
         msg = Event.struct_validate_json(b'{"when": "05/06/2020 14:30"}')
         assert isinstance(msg.when, datetime.datetime)
@@ -2211,10 +2204,10 @@ class TestNativeSubclassCodecs:
                     return value
                 return cls(str(value).lower())
 
-        ser = Serializer(dump=str, load=Lower.parse)
+        ser = Validator(Lower.parse), Serializer(str)
 
         class User(Struct):
-            name: Annotated[Lower, ser]
+            name: Annotated[Lower, *ser]
 
         assert User.struct_validate_json(b'{"name": "ALICE"}').name == "alice"
         assert User.struct_validate({"name": "BOB"}).name == "bob"
@@ -2231,11 +2224,11 @@ class TestNativeSubclassCodecs:
         class Item(Struct):
             cents: Annotated[
                 Milli,
-                Serializer(dump=lambda m: str(int(m)), load=Milli.parse),
+                Validator(Milli.parse), Serializer(lambda m: str(int(m))),
             ]
             blob: Annotated[
                 Hex,
-                Serializer(dump=lambda b: b.hex().upper(), load=lambda s: Hex.fromhex(s)),
+                Validator(lambda s: Hex.fromhex(s)), Serializer(lambda b: b.hex().upper()),
             ]
 
         out = Item.struct_validate_json(b'{"cents": "1999", "blob": "00ff10"}')
@@ -2255,7 +2248,7 @@ class TestNativeSubclassCodecs:
             return Marker(value)
 
         class Holder(Struct):
-            name: Annotated[Marker, Serializer(dump=str, load=load)]
+            name: Annotated[Marker, Validator(load), Serializer(str)]
 
         marker = Marker("already")
         assert Holder.struct_validate({"name": marker}).name is marker
@@ -2271,7 +2264,7 @@ class TestNativeSubclassCodecs:
                 return cls.strptime(value, "%d/%m/%Y")  # rejects non-str
 
         class Holder(Struct):
-            when: Annotated[EuroDT, Serializer(dump=str, load=EuroDT.parse)]
+            when: Annotated[EuroDT, Validator(EuroDT.parse), Serializer(str)]
 
         # base-class instances are not the subclass, so load() runs on them
         with pytest.raises(ValidationError, match="strptime"):
@@ -2285,11 +2278,11 @@ class TestNativeSubclassCodecs:
                     return value
                 return cls(str(value).lower())
 
-        ser = Serializer(dump=str, load=Lower.parse)
+        ser = Validator(Lower.parse), Serializer(str)
 
         class Batch(Struct):
-            primary: Optional[Annotated[Lower, ser]] = None
-            tags: list[Annotated[Lower, ser]] = []
+            primary: Optional[Annotated[Lower, *ser]] = None
+            tags: list[Annotated[Lower, *ser]] = []
 
         out = Batch.struct_validate_json(b'{"primary": null, "tags": ["A", "B"]}')
         assert out.primary is None
@@ -2337,7 +2330,7 @@ class TestNativeTypeSerializerFunctional:
 
     def test_set_serializer_roundtrip(self):
         class Msg(Struct):
-            v: Annotated[set[int], Serializer(dump=sorted, load=set)]
+            v: Annotated[set[int], Validator(set), Serializer(sorted)]
 
         msg = Msg.struct_validate_json(b'{"v": [3, 1, 2]}')
         assert msg.v == {1, 2, 3}
@@ -2346,7 +2339,7 @@ class TestNativeTypeSerializerFunctional:
 
     def test_frozenset_serializer_roundtrip(self):
         class Msg(Struct):
-            v: Annotated[frozenset[int], Serializer(dump=sorted, load=frozenset)]
+            v: Annotated[frozenset[int], Validator(frozenset), Serializer(sorted)]
 
         msg = Msg.struct_validate_json(b'{"v": [3, 1, 2]}')
         assert msg.v == frozenset({1, 2, 3})
@@ -2355,14 +2348,14 @@ class TestNativeTypeSerializerFunctional:
 
     def test_set_serializer_struct_validate(self):
         class Msg(Struct):
-            v: Annotated[set[int], Serializer(dump=sorted, load=set)]
+            v: Annotated[set[int], Validator(set), Serializer(sorted)]
 
         msg = Msg.struct_validate({"v": [3, 1, 2]})
         assert msg.v == {1, 2, 3}
 
     def test_set_serializer_optional_none(self):
         class Msg(Struct):
-            v: Annotated[set[int], Serializer(dump=sorted, load=set)] | None
+            v: Annotated[set[int], Validator(set), Serializer(sorted)] | None
 
         msg = Msg.struct_validate_json(b'{"v": null}')
         assert msg.v is None
@@ -2376,7 +2369,7 @@ class TestNativeTypeSerializerFunctional:
             return set(v)
 
         class Msg(Struct):
-            v: Annotated[set[int], Serializer(load=load)]
+            v: Annotated[set[int], Validator(load)]
 
         value = {1, 2}
         out = Msg.struct_validate({"v": value})
@@ -2391,7 +2384,7 @@ class TestNativeTypeSerializerFunctional:
             return frozenset(v)
 
         class Msg(Struct):
-            v: Annotated[frozenset[int], Serializer(load=load)]
+            v: Annotated[frozenset[int], Validator(load)]
 
         value = frozenset({1, 2})
         out = Msg.struct_validate({"v": value})
@@ -2409,7 +2402,7 @@ class TestNativeTypeSerializerFunctional:
             return Inner(v["x"])
 
         class Msg(Struct):
-            inner: Annotated[Inner, Serializer(load=load)]
+            inner: Annotated[Inner, Validator(load)]
 
         value = Inner(3)
         out = Msg.struct_validate({"inner": value})
@@ -2428,7 +2421,7 @@ class TestNativeTypeSerializerFunctional:
             return Inner(**v)
 
         class Msg(Struct):
-            inner: Annotated[Inner, Serializer(load=load)]
+            inner: Annotated[Inner, Validator(load)]
 
         value = Inner(3)
         out = Msg.struct_validate({"inner": value})
@@ -2445,7 +2438,7 @@ class TestNativeTypeSerializerFunctional:
             return datetime.date.fromisoformat(v)
 
         class Msg(Struct):
-            v: Annotated[datetime.date, Serializer(dump=dump, load=load)]
+            v: Annotated[datetime.date, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"v": "2026-01-15"}')
         assert msg.v == datetime.date(2026, 1, 15)
@@ -2460,7 +2453,7 @@ class TestNativeTypeSerializerFunctional:
             return datetime.time.fromisoformat(v)
 
         class Msg(Struct):
-            v: Annotated[datetime.time, Serializer(dump=dump, load=load)]
+            v: Annotated[datetime.time, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"v": "14:30:00"}')
         assert msg.v == datetime.time(14, 30)
@@ -2476,7 +2469,7 @@ class TestNativeTypeSerializerFunctional:
 
         class Msg(Struct):
             v: Annotated[
-                datetime.timedelta, Serializer(dump=dump, load=load)
+                datetime.timedelta, Validator(load), Serializer(dump)
             ]
 
         td = datetime.timedelta(hours=1, minutes=30)
@@ -2489,7 +2482,7 @@ class TestNativeTypeSerializerFunctional:
             return datetime.date.fromisoformat(v)
 
         class Msg(Struct):
-            v: Annotated[datetime.date, Serializer(dump=str, load=load)]
+            v: Annotated[datetime.date, Validator(load), Serializer(str)]
 
         msg = Msg.struct_validate({"v": "2026-06-15"})
         assert msg.v == datetime.date(2026, 6, 15)
@@ -2503,7 +2496,7 @@ class TestNativeTypeSerializerFunctional:
 
         class Msg(Struct):
             v: Annotated[
-                datetime.date, Serializer(dump=dump, load=load)
+                datetime.date, Validator(load), Serializer(dump)
             ] | None
 
         msg = Msg.struct_validate_json(b'{"v": null}')
@@ -2520,7 +2513,7 @@ class TestNativeTypeSerializerFunctional:
             return decimal.Decimal(v)
 
         class Msg(Struct):
-            v: Annotated[decimal.Decimal, Serializer(dump=dump, load=load)]
+            v: Annotated[decimal.Decimal, Validator(load), Serializer(dump)]
 
         msg = Msg.struct_validate_json(b'{"v": "3.14"}')
         assert msg.v == decimal.Decimal("3.14")
@@ -2529,7 +2522,7 @@ class TestNativeTypeSerializerFunctional:
 
     def test_decimal_serializer_struct_validate(self):
         class Msg(Struct):
-            v: Annotated[decimal.Decimal, Serializer(dump=str, load=decimal.Decimal)]
+            v: Annotated[decimal.Decimal, Validator(decimal.Decimal), Serializer(str)]
 
         msg = Msg.struct_validate({"v": "9.99"})
         assert msg.v == decimal.Decimal("9.99")
@@ -2540,7 +2533,7 @@ class TestNativeTypeSerializerFunctional:
         class Msg(Struct):
             v: Annotated[
                 complex,
-                Serializer(load=lambda v: complex(v[0], v[1])),
+                Validator(lambda v: complex(v[0], v[1])),
             ] | None
 
         msg = Msg.struct_validate_json(b'{"v": [1.0, 2.0]}')
@@ -2550,10 +2543,7 @@ class TestNativeTypeSerializerFunctional:
         class Msg(Struct):
             v: Annotated[
                 complex,
-                Serializer(
-                    dump=lambda c: [c.real, c.imag],
-                    load=lambda v: complex(v[0], v[1]),
-                ),
+                Validator(lambda v: complex(v[0], v[1])), Serializer(lambda c: [c.real, c.imag]),
             ] | None
 
         msg = Msg.struct_validate_json(b'{"v": null}')
@@ -2563,7 +2553,7 @@ class TestNativeTypeSerializerFunctional:
     def test_union_outside_annotated_dump_path(self):
         class Msg(Struct):
             v: Annotated[
-                complex, Serializer(dump=lambda c: [c.real, c.imag])
+                complex, Serializer(lambda c: [c.real, c.imag])
             ] | None
 
         msg = Msg(complex(1, 2))
@@ -2573,14 +2563,14 @@ class TestNativeTypeSerializerFunctional:
 
     def test_struct_dump_builtins_datetime(self):
         class Msg(Struct):
-            v: Annotated[datetime.datetime, Serializer(dump=lambda d: d.year)]
+            v: Annotated[datetime.datetime, Serializer(lambda d: d.year)]
 
         msg = Msg(datetime.datetime(2026, 3, 15))
         assert msg.struct_dump() == {"v": 2026}
 
     def test_struct_dump_builtins_uuid(self):
         class Msg(Struct):
-            v: Annotated[uuid.UUID, Serializer(dump=lambda u: u.hex)]
+            v: Annotated[uuid.UUID, Serializer(lambda u: u.hex)]
 
         u = uuid.UUID("c4524ac0-e81e-4aa8-a595-0aec605a659a")
         msg = Msg(u)
@@ -2588,14 +2578,14 @@ class TestNativeTypeSerializerFunctional:
 
     def test_struct_dump_builtins_bytes(self):
         class Msg(Struct):
-            v: Annotated[bytes, Serializer(dump=len, load=lambda n: b"x" * n)]
+            v: Annotated[bytes, Validator(lambda n: b"x" * n), Serializer(len)]
 
         msg = Msg(b"hello")
         assert msg.struct_dump() == {"v": 5}
 
     def test_struct_dump_builtins_decimal(self):
         class Msg(Struct):
-            v: Annotated[decimal.Decimal, Serializer(dump=str, load=decimal.Decimal)]
+            v: Annotated[decimal.Decimal, Validator(decimal.Decimal), Serializer(str)]
 
         msg = Msg(decimal.Decimal("2.5"))
         assert msg.struct_dump() == {"v": "2.5"}
@@ -2604,7 +2594,7 @@ class TestNativeTypeSerializerFunctional:
         class Msg(Struct):
             v: Annotated[
                 datetime.datetime,
-                Serializer(dump=lambda d: d.year, load=lambda v: datetime.datetime(v, 1, 1)),
+                Validator(lambda v: datetime.datetime(v, 1, 1)), Serializer(lambda d: d.year),
             ] | None
 
         msg = Msg(None)
@@ -2618,7 +2608,7 @@ class TestNativeTypeSerializerFunctional:
             raise ValueError("custom error")
 
         class Msg(Struct):
-            v: Annotated[datetime.datetime, Serializer(load=bad_load, dump=str)]
+            v: Annotated[datetime.datetime, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(ValidationError, match="custom error"):
             Msg.struct_validate_json(b'{"v": "2026-01-01T00:00:00"}')
@@ -2628,7 +2618,7 @@ class TestNativeTypeSerializerFunctional:
             raise ValueError("bad uuid")
 
         class Msg(Struct):
-            v: Annotated[uuid.UUID, Serializer(load=bad_load, dump=str)]
+            v: Annotated[uuid.UUID, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(ValidationError, match="bad uuid"):
             Msg.struct_validate_json(b'{"v": "c4524ac0-e81e-4aa8-a595-0aec605a659a"}')
@@ -2638,7 +2628,7 @@ class TestNativeTypeSerializerFunctional:
             raise ValueError("bad bytes")
 
         class Msg(Struct):
-            v: Annotated[bytes, Serializer(load=bad_load, dump=str)]
+            v: Annotated[bytes, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(ValidationError, match="bad bytes"):
             Msg.struct_validate_json(b'{"v": "aGVsbG8="}')
@@ -2648,7 +2638,7 @@ class TestNativeTypeSerializerFunctional:
             raise ValueError("bad decimal")
 
         class Msg(Struct):
-            v: Annotated[decimal.Decimal, Serializer(load=bad_load, dump=str)]
+            v: Annotated[decimal.Decimal, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(ValidationError, match="bad decimal"):
             Msg.struct_validate_json(b'{"v": "3.14"}')
@@ -2661,7 +2651,7 @@ class TestNativeTypeSerializerFunctional:
             raise ValueError("bad color")
 
         class Msg(Struct):
-            v: Annotated[Color, Serializer(load=bad_load, dump=str)]
+            v: Annotated[Color, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(ValidationError, match="bad color"):
             Msg.struct_validate_json(b'{"v": "r"}')
@@ -2671,7 +2661,7 @@ class TestNativeTypeSerializerFunctional:
             raise RuntimeError("boom")
 
         class Msg(Struct):
-            v: Annotated[datetime.datetime, Serializer(load=bad_load, dump=str)]
+            v: Annotated[datetime.datetime, Validator(bad_load), Serializer(str)]
 
         with pytest.raises(RuntimeError, match="boom"):
             Msg.struct_validate({"v": "2026-01-01"})
@@ -2705,23 +2695,23 @@ class _Dataclass:
 
 
 def _ser():
-    return Serializer(load=int, dump=str)
+    return Validator(int), Serializer(str)
 
 
 @pytest.mark.parametrize(
     "ann_factory",
     [
-        lambda: Annotated[bool, _ser()],
-        lambda: Annotated[int, _ser()],
-        lambda: Annotated[float, _ser()],
-        lambda: Annotated[str, _ser()],
-        lambda: Annotated[list[int], _ser()],
-        lambda: Annotated[list, _ser()],
-        lambda: Annotated[dict[str, int], _ser()],
-        lambda: Annotated[tuple[int, ...], _ser()],
-        lambda: Annotated[Literal[1], _ser()],
-        lambda: Annotated[Literal["x"], _ser()],
-        lambda: Annotated[Literal[True], _ser()],
+        lambda: Annotated[bool, *_ser()],
+        lambda: Annotated[int, *_ser()],
+        lambda: Annotated[float, *_ser()],
+        lambda: Annotated[str, *_ser()],
+        lambda: Annotated[list[int], *_ser()],
+        lambda: Annotated[list, *_ser()],
+        lambda: Annotated[dict[str, int], *_ser()],
+        lambda: Annotated[tuple[int, ...], *_ser()],
+        lambda: Annotated[Literal[1], *_ser()],
+        lambda: Annotated[Literal["x"], *_ser()],
+        lambda: Annotated[Literal[True], *_ser()],
     ],
     ids=[
         "bool", "int", "float", "str",
@@ -2741,21 +2731,21 @@ def test_blocked_types_reject_serializer(ann_factory):
 @pytest.mark.parametrize(
     "ann_factory",
     [
-        lambda: Annotated[bytes, _ser()],
-        lambda: Annotated[bytearray, _ser()],
-        lambda: Annotated[memoryview, _ser()],
-        lambda: Annotated[datetime.datetime, _ser()],
-        lambda: Annotated[datetime.date, _ser()],
-        lambda: Annotated[datetime.time, _ser()],
-        lambda: Annotated[datetime.timedelta, _ser()],
-        lambda: Annotated[uuid.UUID, _ser()],
-        lambda: Annotated[decimal.Decimal, _ser()],
-        lambda: Annotated[set[int], _ser()],
-        lambda: Annotated[frozenset[int], _ser()],
-        lambda: Annotated[_Color, _ser()],
-        lambda: Annotated[_Point, _ser()],
-        lambda: Annotated[datetime.datetime, _ser()] | None,
-        lambda: Annotated[_Point, _ser()] | None,
+        lambda: Annotated[bytes, *_ser()],
+        lambda: Annotated[bytearray, *_ser()],
+        lambda: Annotated[memoryview, *_ser()],
+        lambda: Annotated[datetime.datetime, *_ser()],
+        lambda: Annotated[datetime.date, *_ser()],
+        lambda: Annotated[datetime.time, *_ser()],
+        lambda: Annotated[datetime.timedelta, *_ser()],
+        lambda: Annotated[uuid.UUID, *_ser()],
+        lambda: Annotated[decimal.Decimal, *_ser()],
+        lambda: Annotated[set[int], *_ser()],
+        lambda: Annotated[frozenset[int], *_ser()],
+        lambda: Annotated[_Color, *_ser()],
+        lambda: Annotated[_Point, *_ser()],
+        lambda: Annotated[datetime.datetime, *_ser()] | None,
+        lambda: Annotated[_Point, *_ser()] | None,
     ],
     ids=[
         "bytes", "bytearray", "memoryview", "datetime", "date", "time",
@@ -2788,13 +2778,13 @@ def test_subclasses_of_natives_accept_serializer():
         type(
             f"Accept_{sub.__name__}",
             (Struct,),
-            {"__annotations__": {"v": Annotated[sub, _ser()]}},
+            {"__annotations__": {"v": Annotated[sub, *_ser()]}},
         )
 
 
 def test_struct_types_accept_serializer():
     class Msg(Struct):
-        point: Annotated[_Point, _ser()]
+        point: Annotated[_Point, *_ser()]
 
 
 def test_array_like_struct_accepts_serializer():
@@ -2806,7 +2796,7 @@ def test_array_like_struct_accepts_serializer():
         return {"x": inner.x}
 
     class Msg(Struct):
-        inner: Annotated[Inner, Serializer(dump=dump_inner)]
+        inner: Annotated[Inner, Serializer(dump_inner)]
 
     msg = Msg(inner=Inner(x=1))
     assert msg.struct_dump() == {"inner": {"x": 1}}
@@ -2821,7 +2811,7 @@ def test_typeddict_rejects_serializer():
     with pytest.raises(TypeError, match="native types"):
 
         class Msg(Struct):
-            t: Annotated[TD, _ser()]
+            t: Annotated[TD, *_ser()]
 
 
 class TestNonCustomTypeCodecs:
@@ -2839,7 +2829,7 @@ class TestNonCustomTypeCodecs:
         with pytest.raises(TypeError, match="native types"):
 
             class Msg(Struct):
-                p: Annotated[_NamedTuple, Serializer(dump=dump, load=load)]
+                p: Annotated[_NamedTuple, Validator(load), Serializer(dump)]
 
     def test_dataclass_roundtrip(self):
         def dump(dc):
@@ -2849,7 +2839,7 @@ class TestNonCustomTypeCodecs:
             return _Dataclass(v["x"])
 
         class Msg(Struct):
-            dc: Annotated[_Dataclass, Serializer(dump=dump, load=load)]
+            dc: Annotated[_Dataclass, Validator(load), Serializer(dump)]
 
         msg = Msg(_Dataclass(3))
         assert msg.struct_dump_json() == b'{"dc":{"x":3,"y":3}}'
@@ -2870,7 +2860,7 @@ class TestNonCustomTypeCodecs:
         class Msg(Struct):
             d: Annotated[
                 datetime.datetime,
-                Serializer(dump=dump, load=load),
+                Validator(load), Serializer(dump),
             ] | None
 
         assert Msg.struct_validate_json(b'{"d":null}').d is None
@@ -2889,7 +2879,7 @@ class TestNonCustomTypeCodecs:
 
         class Msg(Struct):
             c: Annotated[
-                _Color, Serializer(dump=dump, load=load)
+                _Color, Validator(load), Serializer(dump)
             ] | None
 
         msg = Msg(_Color.R)
@@ -2911,7 +2901,7 @@ class TestNonCustomTypeCodecs:
                 set[
                     Annotated[
                         datetime.datetime,
-                        Serializer(dump=dump, load=load),
+                        Validator(load), Serializer(dump),
                     ]
                 ],
                 None,
@@ -2940,7 +2930,7 @@ class TestNonCustomTypeCodecs:
                 tuple[
                     Annotated[
                         datetime.datetime,
-                        Serializer(dump=dump, load=load),
+                        Validator(load), Serializer(dump),
                     ],
                     ...,
                 ],
@@ -2964,7 +2954,7 @@ class TestNonCustomTypeCodecs:
             b: Annotated[
                 bytes,
                 BytesConstraint(min_length=2),
-                Serializer(dump=dump, load=bytes.fromhex),
+                Validator(bytes.fromhex), Serializer(dump),
             ]
 
         # Python path, already bytes: constraints apply.
@@ -2988,7 +2978,7 @@ class TestNonCustomTypeCodecs:
         class Msg(Struct):
             d: Annotated[
                 datetime.datetime,
-                Serializer(dump=dump, load=load),
+                Validator(load), Serializer(dump),
             ]
 
         Msg(datetime.datetime(2026, 1, 1)).struct_check_types()
@@ -3015,11 +3005,11 @@ class TestNonCustomTypeCodecs:
         class Msg(Struct):
             a: Annotated[
                 datetime.datetime,
-                Serializer(dump=dump_a, load=load_a),
+                Validator(load_a), Serializer(dump_a),
             ]
             b: Annotated[
                 datetime.datetime,
-                Serializer(dump=dump_b, load=load_b),
+                Validator(load_b), Serializer(dump_b),
             ]
 
         d = datetime.datetime(
@@ -3044,7 +3034,7 @@ class TestNonCustomTypeCodecs:
                 dict[
                     Annotated[
                         datetime.datetime,
-                        Serializer(dump=dump, load=load),
+                        Validator(load), Serializer(dump),
                     ],
                     int,
                 ],
@@ -3077,7 +3067,7 @@ class TestNonCustomTypeCodecs:
             return [b.v, b.v]
 
         class Msg(Struct):
-            b: Annotated[Box[int], Serializer(dump=dump)]
+            b: Annotated[Box[int], Serializer(dump)]
 
         # The codec (not the struct_dump protocol fallback) must fire.
         assert Msg(Box(1)).struct_dump_json() == b'{"b":[1,1]}'

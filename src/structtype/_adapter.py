@@ -6,28 +6,27 @@ from ._core import (  # type: ignore
     Constraint as _Constraint,
     JSONDecoder as _JSONDecoder,
     Serializer as _Serializer,
+    Validator as _Validator,
     _dump,
     _json_encode,
     _validate,
 )
 
 
-def _has_serializer(ann):
-    """True if the annotation carries a ``Serializer`` with ``load``/``dump``."""
+def _has_codec(ann):
+    """True if the annotation carries a ``Validator`` or ``Serializer``."""
     metadata = getattr(ann, "__metadata__", None)
     if metadata is not None:
         for meta in metadata:
-            if isinstance(meta, _Serializer) and (
-                meta.load is not None or meta.dump is not None
-            ):
+            if isinstance(meta, (_Serializer, _Validator)) and meta._fn is not None:
                 return True
     supertype = getattr(ann, "__supertype__", None)  # NewType
-    if supertype is not None and _has_serializer(supertype):
+    if supertype is not None and _has_codec(supertype):
         return True
     value = getattr(ann, "__value__", None)  # PEP 695 type alias
-    if value is not None and _has_serializer(value):
+    if value is not None and _has_codec(value):
         return True
-    return any(_has_serializer(arg) for arg in get_args(ann))
+    return any(_has_codec(arg) for arg in get_args(ann))
 
 
 def _is_union(t):
@@ -84,8 +83,8 @@ class StructAdapter:
     Useful when you want to validate or serialize plain Python types
     (e.g. ``list[int]``) without defining a full ``Struct`` subclass.
 
-    ``Serializer(load=...)`` / ``Serializer(dump=...)`` codecs are not supported
-    on ``StructAdapter`` — annotations carrying one are rejected. Implement the
+    ``Validator`` and ``Serializer`` codecs are not supported on
+    ``StructAdapter`` — annotations carrying one are rejected. Implement the
     ``struct_dump`` / ``struct_validate`` protocol methods on the custom type,
     or use a ``Struct``.
 
@@ -103,12 +102,11 @@ class StructAdapter:
     __slots__ = ("_decoder_loose", "_decoder_strict", "_type")
 
     def __init__(self, type: Any):
-        if _has_serializer(type):
+        if _has_codec(type):
             raise TypeError(
-                "`Serializer(load=...)`/`Serializer(dump=...)` codecs are not "
-                "supported on StructAdapter; define `struct_dump`/"
-                "`struct_validate` methods on the custom type, or use a "
-                "`Struct` instead"
+                "`Validator`/`Serializer` codecs are not supported on "
+                "StructAdapter; define `struct_dump`/`struct_validate` methods "
+                "on the custom type, or use a `Struct` instead"
             )
         if _has_constraint_on_union(type):
             raise TypeError(
