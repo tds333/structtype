@@ -487,10 +487,15 @@ def test_validate_csv_forbid_unknown_fields_rejects_extra_cells():
         StrictRow.struct_validate_csv(["1", "alice", "extra"])
 
 
-def test_validate_csv_extra_cells_ignored_by_default():
-    assert Row.struct_validate_csv(["1", "alice", "1.5", "extra"]) == Row(
-        1, "alice", 1.5
-    )
+def test_validate_csv_extra_cells_ignored_by_default_for_tagged_row():
+    class TaggedRow(st.Struct):
+        struct_config = st.StructConfig(array_like=True, tag="TaggedRow")
+        a: int
+        b: int
+
+    assert TaggedRow.struct_validate_csv(
+        ["TaggedRow", "1", "2", "extra"]
+    ) == TaggedRow(1, 2)
 
 
 def test_validate_csv_forbid_unknown_fields_exact_length_ok():
@@ -526,3 +531,60 @@ def test_validate_csv_forbid_unknown_fields_tagged_row():
         match=r"Expected a row of at most 3 cells, got 4",
     ):
         TaggedRow.struct_validate_csv(["TaggedRow", "1", "2", "extra"])
+
+
+def test_validate_csv_forbid_unknown_fields_rejects_tuple_with_extra_cells():
+    with pytest.raises(
+        st.ValidationError,
+        match=r"Expected a row of at most 2 cells, got 3",
+    ):
+        StrictRow.struct_validate_csv(("1", "alice", "extra"))
+
+
+def test_validate_csv_forbid_unknown_fields_tagged_short_row_errors():
+    class TaggedRow(st.Struct):
+        struct_config = st.StructConfig(
+            array_like=True,
+            tag="TaggedRow",
+            forbid_unknown_fields=True,
+        )
+        a: int
+        b: int
+
+    with pytest.raises(st.ValidationError, match="missing required field `a`"):
+        TaggedRow.struct_validate_csv(["TaggedRow"])
+    with pytest.raises(st.ValidationError, match="missing required field `b`"):
+        TaggedRow.struct_validate_csv(["TaggedRow", "1"])
+
+
+def test_validate_csv_forbid_unknown_fields_skips_post_init_on_reject():
+    calls = []
+
+    class T(st.Struct):
+        struct_config = st.StructConfig(forbid_unknown_fields=True)
+        a: int
+
+        def __post_init__(self):
+            calls.append(1)
+
+    with pytest.raises(
+        st.ValidationError,
+        match=r"Expected a row of at most 1 cells, got 2",
+    ):
+        T.struct_validate_csv(["1", "extra"])
+    assert calls == []
+
+
+def test_validate_csv_forbid_unknown_fields_error_beats_post_init_error():
+    class T(st.Struct):
+        struct_config = st.StructConfig(forbid_unknown_fields=True)
+        a: int
+
+        def __post_init__(self):
+            raise ValueError("post init boom")
+
+    with pytest.raises(
+        st.ValidationError,
+        match=r"Expected a row of at most 1 cells, got 2",
+    ):
+        T.struct_validate_csv(["1", "extra"])

@@ -2892,6 +2892,62 @@ class TestStructArray:
         assert res == PersonArray("harry", "potter", 13)
         assert res.prefect is False
 
+    def test_forbid_unknown_fields_untagged_json_message(self):
+        class Arr(structtype.Struct):
+            struct_config = StructConfig(
+                array_like=True, forbid_unknown_fields=True
+            )
+            a: int
+            b: int
+
+        with pytest.raises(
+            structtype.ValidationError,
+            match=r"Expected `array` of at most length 2, got 3",
+        ):
+            _json_decode(b"[1,2,3]", type=Arr)
+
+    def test_forbid_unknown_fields_untagged_validate_message(self):
+        class Arr(structtype.Struct):
+            struct_config = StructConfig(
+                array_like=True, forbid_unknown_fields=True
+            )
+            a: int
+            b: int
+
+        with pytest.raises(
+            structtype.ValidationError,
+            match=r"Expected `array` of at most length 2, got 3",
+        ):
+            Arr.struct_validate([1, 2, 3])
+
+    def test_forbid_unknown_fields_tagged_json_message(self):
+        class Arr(structtype.Struct):
+            struct_config = StructConfig(
+                array_like=True, tag="Arr", forbid_unknown_fields=True
+            )
+            a: int
+            b: int
+
+        with pytest.raises(
+            structtype.ValidationError,
+            match=r"Expected `array` of at most length 3, got 4",
+        ):
+            _json_decode(b'["Arr",1,2,3]', type=Arr)
+
+    def test_forbid_unknown_fields_tagged_validate_message(self):
+        class Arr(structtype.Struct):
+            struct_config = StructConfig(
+                array_like=True, tag="Arr", forbid_unknown_fields=True
+            )
+            a: int
+            b: int
+
+        with pytest.raises(
+            structtype.ValidationError,
+            match=r"Expected `array` of at most length 3, got 4",
+        ):
+            Arr.struct_validate(["Arr", 1, 2, 3])
+
     def test_struct_map_and_array_like_messages_cant_mix(self):
         array_msg = _json_encode(("harry", "potter", 13))
         map_msg = _json_encode({"first": "harry", "last": "potter", "age": 13})

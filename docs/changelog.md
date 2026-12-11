@@ -23,6 +23,8 @@
 - `Struct.struct_validate_csv()` now honors `forbid_unknown_fields=True` and
   raises `ValidationError` for extra cells instead of silently dropping them.
   The default remains to ignore extra cells.
+- The array-like "at most length" error now counts the tag cell and reports the
+  actual length: `Expected \`array\` of at most length N, got M`.
 
 ## 0.16.0 (2026-11-15)
 

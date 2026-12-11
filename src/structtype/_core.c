@@ -17987,8 +17987,9 @@ json_decode_struct_array_inner(
             if (MS_UNLIKELY(st_type->forbid_unknown_fields == OPT_TRUE)) {
                 ms_raise_validation_error(
                     path,
-                    "Expected `array` of at most length %zd",
-                    nfields
+                    "Expected `array` of at most length %zd, got %zd%U",
+                    nfields + starting_index,
+                    nfields + starting_index + 1
                 );
                 goto error;
             }
@@ -21200,8 +21201,8 @@ validate_seq_to_struct_array_inner(
             ms_raise_validation_error(
                 path,
                 "Expected `array` of at most length %zd, got %zd%U",
-                nfields,
-                nfields + size
+                nfields + tagged,
+                nfields + tagged + size
             );
             goto error;
         }
@@ -22678,9 +22679,10 @@ csv_decode_info(
         Struct_set_index(inst, j, val);
     }
     Py_DECREF(seq);
-    if (Struct_fill_in_defaults(st, inst, NULL) < 0) goto error_inst;
     /* Extra cells are ignored by default (schema evolution), matching
-     * unknown object keys; `forbid_unknown_fields` opts into rejection. */
+     * unknown object keys; `forbid_unknown_fields` opts into rejection.
+     * Reject before defaults/`__post_init__` so an invalid row has no
+     * user-visible side effects, matching the array-like path. */
     if (
         MS_UNLIKELY(
             ncells - offset > nfields &&
@@ -22695,6 +22697,7 @@ csv_decode_info(
         );
         goto error_inst;
     }
+    if (Struct_fill_in_defaults(st, inst, NULL) < 0) goto error_inst;
     return inst;
 
 error:
