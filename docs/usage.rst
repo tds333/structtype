@@ -384,6 +384,18 @@ This is intentional. Static type checkers like mypy_/pyright_ work well with
 possible, static tools or unit tests should be preferred over adding expensive
 runtime checks which slow down every ``__init__`` call.
 
+Generic aliases follow the same dataclass model. For
+``class Box[T](Struct): value: T``, ``Box[int]`` is a typing alias rather than
+a specialized class: :func:`structtype.fields`, :func:`structtype.json_schema`,
+and :class:`structtype.StructAdapter` resolve the type parameter, while
+construction and the ``struct_*`` methods operate on ``Box`` and do not
+enforce it. Use ``StructAdapter(Box[int])`` when runtime enforcement is
+required.
+
+Default values are not validated when the class is created. They are trusted
+unless ``check_types_on_init=True`` is configured, in which case a bad default
+raises ``ValidationError`` when an instance is constructed.
+
 The input(s) to your programs however cannot be checked statically, as they
 aren't known until runtime. As such, ``structtype`` does perform type validation
 when decoding messages (provided an expected decode type is provided). This
@@ -413,6 +425,12 @@ You can also validate an existing struct instance at any time using
     ``struct_validate_json`` when you need conversion.
 
     Any annotated ``Constraint`` **is** called on correctly-typed values.
+
+    ``struct_validate`` is a conversion API. For dict or JSON input it validates
+    types and constraints while converting. When passed an already-constructed
+    instance of the target type, it returns that instance unchanged without
+    re-running type checks or constraints. Use ``struct_check_types`` to verify
+    an existing instance.
 
     Validation is recursive: nested structs, dataclasses, ``NamedTuple`` and
     ``TypedDict`` values and the contents of containers are checked, with
@@ -535,6 +553,11 @@ adds a ``__hash__`` method to the class definition. Note that for the
         ...
     AttributeError: immutable type: 'Point'
 
+Mutable structs store fields in slots, like ``slots=True`` dataclasses.
+``del obj.field`` clears the underlying slot; subsequent reads, ``repr()``,
+and ``struct_dump()`` raise ``AttributeError: Struct field 'field' is unset``.
+Frozen structs reject deletion just like assignment.
+
 
 .. _struct-tagged-unions:
 
@@ -578,7 +601,8 @@ unambiguous.
 
 The quickest way to enable tagged unions is to set ``tag=True`` when defining
 every struct type in the union. In this case ``tag_field`` defaults to
-``"type"``, and ``tag`` defaults to the struct class name (e.g. ``"Get"``).
+``"type"``, and ``tag`` defaults to the struct's qualname (e.g. ``"Get"`` for a
+top-level class).
 
 .. code-block:: python
 
@@ -638,13 +662,13 @@ A struct's tagging configuration is determined as follows.
   other field names in the struct, and must be the same for all struct types in
   a union.
 
-- If a struct is tagged, ``tag`` defaults to the class name (e.g. ``"Get"``) if
-  not provided or inherited. This can be overridden by passing a string (or
-  less commonly an integer) value explicitly (e.g. ``tag="get"``).  ``tag`` can
-  also be passed a callable that takes the class qualname and returns a valid tag
-  value (e.g. ``tag=str.lower``). Note that tag values must be unique for all
-  struct types in a union, and ``str`` and ``int`` tag types cannot both be
-  used within the same union.
+- If a struct is tagged, ``tag`` defaults to the class qualname (e.g.
+  ``"Get"`` for a top-level class) if not provided or inherited. This can be
+  overridden by passing a string (or less commonly an integer) value explicitly
+  (e.g. ``tag="get"``).  ``tag`` can also be passed a callable that takes the
+  class qualname and returns a valid tag value (e.g. ``tag=str.lower``). Note
+  that tag values must be unique for all struct types in a union, and ``str``
+  and ``int`` tag types cannot both be used within the same union.
 
 If you like subclassing, both ``tag_field`` and ``tag`` are inheritable by
 subclasses, allowing configuration to be set once on a base class and reused
@@ -658,7 +682,7 @@ for all struct types you wish to tag.
 
     >>> # Create a base class for tagged structs, where:
     ... # - the tag field is "op"
-    ... # - the tag is the class name lowercased
+    ... # - the tag is the class qualname lowercased
     ... class TaggedBase(Struct):
     ...     struct_config = StructConfig(tag_field="op", tag=str.lower)
     ...     pass

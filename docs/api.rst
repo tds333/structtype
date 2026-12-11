@@ -46,9 +46,11 @@ Structs
 
         The ``StructConfig`` dict as declared in the class body (sparse —
         only the keys the user explicitly set). Always present: defaults to
-        ``{}`` when no class in the hierarchy declares one. Available on both
-        the struct type and on instances. Use ``__struct_config__`` for the
-        fully-resolved configuration.
+        ``{}`` when no class in the hierarchy declares one. When a subclass
+        declares none, it exposes the same dictionary object as the nearest
+        declaring base; treat it as read-only. Mutating it does not recompile
+        the struct. Available on both the struct type and on instances. Use
+        ``__struct_config__`` for the fully-resolved configuration.
 
     .. attribute:: __match_args__
 
@@ -112,6 +114,15 @@ Structs
 
 .. autoclass:: StructMeta(name, bases, namespace, /)
 
+.. note::
+
+   Generic ``Struct`` definitions follow the dataclass model: ``Box[int]`` is
+   a :mod:`typing` alias, not a specialized class. Type parameters are
+   resolved by :func:`structtype.fields`, :func:`structtype.json_schema`, and
+   :class:`structtype.StructAdapter`; construction and the ``struct_*`` methods
+   operate on the origin class and do not enforce them. Use
+   ``StructAdapter(Box[int])`` when runtime enforcement is required.
+
 .. autofunction:: structtype.fields
 
 .. autofunction:: structtype.json_schema
@@ -169,8 +180,9 @@ Structs
 
 .. autoclass:: structtype.StructConfig
 
-    A :class:`typing.TypedDict` with ``total=False`` containing 15 optional
-    keys. ``StructConfig(frozen=True)`` returns a plain ``dict`` at runtime.
+    A :class:`typing.TypedDict` with ``total=False`` containing the supported
+    optional keys. ``StructConfig(frozen=True)`` returns a plain ``dict`` at
+    runtime.
 
     .. important::
 
@@ -185,8 +197,8 @@ Structs
         :type: bool
 
         Make instances immutable — ``setattr``/``delattr`` raise
-        ``FrozenInstanceError``. Enables ``__hash__`` (only when
-        ``eq=True``, the default). See :ref:`struct-frozen`.
+        ``AttributeError`` (``immutable type: 'X'``). Enables ``__hash__``
+        (only when ``eq=True``, the default). See :ref:`struct-frozen`.
 
     .. attribute:: eq
 
@@ -212,8 +224,9 @@ Structs
 
         :type: bool
 
-        Omit fields equal to their default value in ``__repr__``.
-        Described in :doc:`advanced_configuration`.
+        Omit fields identical to (``is``) their default value, plus empty
+        builtin ``Factory`` collections, in ``__repr__``. Described in
+        :doc:`advanced_configuration`.
 
     .. attribute:: array_like
 
@@ -247,8 +260,9 @@ Structs
 
         :type: bool
 
-        Omit fields equal to their default value in
-        ``struct_dump_json`` output. See :ref:`omit_defaults`.
+        Omit fields identical to (``is``) their default value, plus empty
+        builtin ``Factory`` collections, in ``struct_dump_json`` output. See
+        :ref:`omit_defaults`.
 
     .. attribute:: forbid_unknown_fields
 
@@ -270,9 +284,9 @@ Structs
         :type: bool | str | int | Callable[[str], str | int] | None
 
         The discriminant value used for tagged unions — either a fixed
-        value or a callable that maps the class name to one. Set to
-        ``False`` to explicitly disable tagging. See
-        :ref:`struct-tagged-unions`.
+        value or a callable that maps the class qualname (for example
+        ``Outer.Inner``) to one. Set to ``False`` to explicitly disable
+        tagging. See :ref:`struct-tagged-unions`.
 
     .. attribute:: tag_field
 

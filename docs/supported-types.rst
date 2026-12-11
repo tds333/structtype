@@ -1123,8 +1123,10 @@ determine whether a field was left unset, or explicitly set to ``None``:
     Example(x=1, y=2)
 
 ``UNSET`` fields are supported for `structtype.Struct`, `dataclasses`, and attrs_
-types. It is an error to use `structtype.UNSET` or `structtype.UnsetType` anywhere
-other than a field for one of these types.
+types. The field annotation does not need to include ``UnsetType``; a default
+of ``UNSET`` is accepted for any field of a supported type. It is an error to
+use `structtype.UNSET` or `structtype.UnsetType` anywhere other than a field for
+one of these types.
 
 Omission of ``UNSET`` fields applies to `struct_dump_json` and
 `struct_dump`. ``dict()`` always includes every field, so ``UNSET`` values

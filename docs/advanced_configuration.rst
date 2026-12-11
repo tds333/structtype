@@ -198,7 +198,8 @@ for explicit runtime validation.
 ----------------------
 
 When set to ``True``, the generated ``__repr__`` for a struct will omit fields
-whose values match their default:
+whose values are identical to (``is``) their default, plus empty builtin
+``Factory`` collections:
 
 .. code-block:: python
 

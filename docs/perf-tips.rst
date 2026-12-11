@@ -9,9 +9,10 @@ Here we present a few tips and tricks for squeezing maximum performance out of
 Avoid Encoding Default Values
 -----------------------------
 
-Configuring ``omit_defaults=True`` omits fields equal to their default value
-from the encoded message, reducing its size and often improving encoding and
-decoding performance. See :ref:`omit_defaults` for details.
+Configuring ``omit_defaults=True`` omits fields identical to (``is``) their
+default value, plus empty builtin ``Factory`` collections, from the encoded
+message. This reduces its size and often improves encoding and decoding
+performance. See :ref:`omit_defaults` for the exact rule.
 
 
 .. _avoid-decoding-unused-fields:
