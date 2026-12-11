@@ -40,6 +40,14 @@
   -24 and +24 hours now raises `SerializationError` instead of emitting `Z`.
 - Offsets that round to ±24:00 now clamp to ±23:59 instead of wrapping to `Z`
   (which was a 24-hour error).
+- `struct_dump_json(sort_keys=True)` now supports the same non-`str` dictionary
+  key types as the unsorted encoder and sorts like `json.dumps(sort_keys=True)`:
+  the original Python keys are compared, so numeric keys sort numerically
+  (`2` before `10`). Non-`str` keys are stringified only for output;
+  incomparable key types raise `TypeError`, and keys that render to the same
+  name (for example two `nan` keys) raise `SerializationError` instead of
+  emitting duplicate JSON names. The stale error message referencing the
+  removed `order` option is gone.
 
 ## 0.16.0 (2026-11-15)
 

@@ -4303,8 +4303,6 @@ parse_bool_arg(PyObject *obj, bool *out) {
 }
 
 
-#define ASSOCLIST_SORT_CUTOFF 16
-
 typedef struct {
     const char *key;
     Py_ssize_t key_size;
@@ -4353,118 +4351,6 @@ AssocList_Append(AssocList *list, PyObject *key, PyObject *val) {
     list->items[list->size].val = val;
     list->size++;
     return 0;
-}
-
-static AssocList *
-AssocList_FromDict(PyObject *dict) {
-    PyObject *key, *val;
-    Py_ssize_t pos = 0;
-    int err = 0;
-    AssocList *out;
-    out = AssocList_New(PyDict_GET_SIZE(dict));
-    if (out != NULL) {
-        while (PyDict_Next(dict, &pos, &key, &val)) {
-            if (!PyUnicode_Check(key)) {
-                PyErr_SetString(
-                    PyExc_TypeError,
-                    "Only dicts with str keys are supported when `order` is not `None`"
-                );
-                err = 1;
-                break;
-            }
-            if (AssocList_Append(out, key, val) < 0) {
-                err = 1;
-                break;
-            }
-        }
-    }
-    if (out == NULL) return NULL;
-    if (!err) return out;
-    AssocList_Free(out);
-    return NULL;
-}
-
-static inline int
-_AssocItem_lt(AssocItem *left, AssocItem *right) {
-    int left_shorter = left->key_size < right->key_size;
-    int cmp = memcmp(
-        left->key, right->key, (left_shorter) ? left->key_size : right->key_size
-    );
-    return (cmp < 0) || ((cmp == 0) & left_shorter);
-}
-
-static Py_ssize_t
-_AssocList_sort_partition(
-    AssocList* list, Py_ssize_t lo, Py_ssize_t hi, AssocItem *pivot
-) {
-    Py_ssize_t i = lo - 1;
-    Py_ssize_t j = hi + 1;
-    while (true) {
-        while (_AssocItem_lt(pivot, &(list->items[--j])));
-        while (_AssocItem_lt(&(list->items[++i]), pivot));
-        if (i < j) {
-            AssocItem tmp = list->items[i];
-            list->items[i] = list->items[j];
-            list->items[j] = tmp;
-        }
-        else {
-            return j;
-        }
-    }
-}
-
-static void
-_AssocList_sort_inner(AssocList* list, Py_ssize_t lo, Py_ssize_t hi) {
-    while (lo + ASSOCLIST_SORT_CUTOFF < hi) {
-        AssocItem *v1 = &(list->items[lo]);
-        AssocItem *v2 = &(list->items[hi]);
-        AssocItem *v3 = &(list->items[(lo + hi)/2]);
-        AssocItem pivot;
-
-        if (_AssocItem_lt(v1, v2)) {
-            if (_AssocItem_lt(v3, v1)) {
-                pivot = *v1;
-            }
-            else if (_AssocItem_lt(v2, v3)) {
-                pivot = *v2;
-            }
-            else {
-                pivot = *v3;
-            }
-        }
-        else {
-            if (_AssocItem_lt(v3, v2)) {
-                pivot = *v2;
-            }
-            else if (_AssocItem_lt(v1, v3)) {
-                pivot = *v1;
-            }
-            else {
-                pivot = *v3;
-            }
-        }
-
-        Py_ssize_t partition = _AssocList_sort_partition(list, lo, hi, &pivot);
-        _AssocList_sort_inner(list, lo, partition);
-        lo = partition + 1;
-    }
-}
-
-static void
-AssocList_Sort(AssocList* list) {
-    if (list->size > ASSOCLIST_SORT_CUTOFF) {
-        _AssocList_sort_inner(list, 0, list->size - 1);
-    }
-
-    for (Py_ssize_t i = 1; i < list->size; i++) {
-        AssocItem val = list->items[i];
-        Py_ssize_t j = i;
-        while (j > 0 && _AssocItem_lt(&val, &(list->items[j - 1]))) {
-            list->items[j] = list->items[j - 1];
-            --j;
-        }
-        list->items[j] = val;
-    }
 }
 
 /*************************************************************************
@@ -11091,8 +10977,13 @@ PyDoc_STRVAR(Struct_dump_json__doc__,
 "    xxxxxxxxxxxx``) .\n"
 "sort_keys : bool, optional\n"
 "    If ``True``, dict keys and set elements are sorted so that equal\n"
-"    values produce identical output. Struct, dataclass, and object fields\n"
-"    keep their declaration order. Default is ``False``.\n"
+"    values produce identical output. Like ``json.dumps(sort_keys=True)``,\n"
+"    the original Python keys are compared, so numeric keys sort\n"
+"    numerically (``2`` before ``10``) and strings sort lexicographically.\n"
+"    Supported non-``str`` keys are stringified only for output;\n"
+"    incomparable key types raise ``TypeError``, and two keys that render\n"
+"    to the same name raise ``SerializationError``. Struct, dataclass,\n"
+"    and object fields keep their declaration order. Default is ``False``.\n"
 "\n"
 "Returns\n"
 "-------\n"
@@ -16087,13 +15978,187 @@ json_encode_dict_key_noinline(EncoderState *self, PyObject *obj) {
     return ms_encode_err_type_unsupported(type);
 }
 
+/* Return a new reference to the JSON member-name string for `key`.
+ *
+ * JSON object names are always strings; the unsorted encoder stringifies
+ * supported non-``str`` keys directly. The sorted encoder needs the member
+ * name as a Python string so it can sort by it, so this mirrors
+ * `json_encode_dict_key_noinline` without writing to the output buffer. */
+static PyObject *
+json_key_to_str(EncoderState *self, PyObject *key) {
+    PyTypeObject *type = Py_TYPE(key);
+
+    /* Per-field dump codecs take precedence, matching the unsorted path. */
+    if (self->codecs != NULL) {
+        PyObject *dump = codecs_lookup(self->codecs, type);
+        if (dump != NULL) {
+            PyObject *temp = ms_call_serializer(dump, key);
+            if (temp == NULL) {
+                ms_maybe_wrap_serialization_error();
+                return NULL;
+            }
+            PyObject *out;
+            if (Py_TYPE(temp) == type) {
+                PyObject *codecs = self->codecs;
+                self->codecs = NULL;
+                out = json_key_to_str(self, temp);
+                self->codecs = codecs;
+            }
+            else {
+                out = json_key_to_str(self, temp);
+            }
+            Py_DECREF(temp);
+            return out;
+        }
+    }
+    if (PyUnicode_Check(key)) return Py_NewRef(key);
+    if (type == &PyLong_Type) {
+        return PyObject_Str(key);
+    }
+    else if (type == &PyFloat_Type) {
+        char buf[24];
+        int n = write_f64(PyFloat_AS_DOUBLE(key), buf, true);
+        return PyUnicode_FromStringAndSize(buf, n);
+    }
+    else if (type == (PyTypeObject *)(self->mod->DecimalType)) {
+        return PyObject_Str(key);
+    }
+    else if (type == PyDateTimeAPI->DateTimeType) {
+        char buf[40];
+        int n = ms_encode_datetime(self->mod, key, buf);
+        if (n < 0) return NULL;
+        return PyUnicode_FromStringAndSize(buf, n);
+    }
+    else if (type == PyDateTimeAPI->DateType) {
+        char buf[10];
+        ms_encode_date(key, buf);
+        return PyUnicode_FromStringAndSize(buf, 10);
+    }
+    else if (type == PyDateTimeAPI->TimeType) {
+        char buf[40];
+        int n = ms_encode_time(self->mod, key, buf);
+        if (n < 0) return NULL;
+        return PyUnicode_FromStringAndSize(buf, n);
+    }
+    else if (type == PyDateTimeAPI->DeltaType) {
+        char buf[40];
+        int n = ms_encode_timedelta(key, buf);
+        return PyUnicode_FromStringAndSize(buf, n);
+    }
+    else if (PyType_IsSubtype(Py_TYPE(type), self->mod->EnumMetaType)) {
+        /* Render the integer value, not Enum.__str__ (e.g. IntEnum). */
+        if (PyLong_Check(key)) return PyLong_Type.tp_repr(key);
+        PyObject *value = dump_enum_value(self->mod, key);
+        if (value == NULL) return NULL;
+        PyObject *out = json_key_to_str(self, value);
+        Py_DECREF(value);
+        return out;
+    }
+    else if (PyType_IsSubtype(type, (PyTypeObject *)(self->mod->UUIDType))) {
+        char buf[36];
+        bool canonical = !self->uuid_as_hex;
+        if (ms_encode_uuid(self->mod, key, buf, canonical) < 0) return NULL;
+        return PyUnicode_FromStringAndSize(buf, canonical ? 36 : 32);
+    }
+    else if (type == &PyBytes_Type) {
+        Py_ssize_t size = PyBytes_GET_SIZE(key);
+        Py_ssize_t n = ms_encode_base64_size(self->mod, size);
+        if (n < 0) return NULL;
+        char *buf = PyMem_Malloc(n ? n : 1);
+        if (buf == NULL) return PyErr_NoMemory();
+        ms_encode_base64(PyBytes_AS_STRING(key), size, buf);
+        PyObject *out = PyUnicode_FromStringAndSize(buf, n);
+        PyMem_Free(buf);
+        return out;
+    }
+    else if (
+        PyType_IsSubtype(type, (PyTypeObject *)(self->mod->PurePathType)) ||
+        PyType_IsSubtype(
+            type, (PyTypeObject *)(self->mod->IPAddressBaseType)
+        )
+    ) {
+        return PyObject_Str(key);
+    }
+    ms_encode_err_type_unsupported(type);
+    return NULL;
+}
+
+static AssocList *
+AssocList_FromDict(EncoderState *self, PyObject *dict) {
+    Py_ssize_t n = PyDict_GET_SIZE(dict);
+    AssocList *out = NULL;
+    PyObject *seen = NULL;
+    PyObject *items = PyList_New(n);
+    if (items == NULL) return NULL;
+
+    /* Snapshot (key, value) pairs so a comparison or serializer callback
+     * cannot invalidate the iteration, and so sorting sees exactly the
+     * keys the caller stored. */
+    PyObject *key, *val;
+    Py_ssize_t pos = 0, i = 0;
+    while (PyDict_Next(dict, &pos, &key, &val)) {
+        PyObject *item = PyTuple_New(2);
+        if (item == NULL) goto error;
+        Py_INCREF(key);
+        PyTuple_SET_ITEM(item, 0, key);
+        Py_INCREF(val);
+        PyTuple_SET_ITEM(item, 1, val);
+        PyList_SET_ITEM(items, i++, item);
+    }
+
+    /* Match `json.dumps(sort_keys=True)`: sort the original keys, not their
+     * stringified forms. Mixed incomparable key types raise TypeError. */
+    if (PyList_Sort(items) < 0) goto error;
+
+    out = AssocList_New(n);
+    if (out == NULL) goto error;
+    seen = PySet_New(NULL);
+    if (seen == NULL) goto error;
+
+    for (i = 0; i < n; i++) {
+        PyObject *item = PyList_GET_ITEM(items, i);
+        key = PyTuple_GET_ITEM(item, 0);
+        val = PyTuple_GET_ITEM(item, 1);
+        PyObject *key_str = json_key_to_str(self, key);
+        if (key_str == NULL) goto error;
+        int contains = PySet_Contains(seen, key_str);
+        if (contains < 0) {
+            Py_DECREF(key_str);
+            goto error;
+        }
+        if (contains) {
+            PyErr_Format(
+                self->mod->SerializationError,
+                "Duplicate JSON object key %R after converting keys to strings",
+                key_str
+            );
+            Py_DECREF(key_str);
+            goto error;
+        }
+        if (PySet_Add(seen, key_str) < 0) {
+            Py_DECREF(key_str);
+            goto error;
+        }
+        int status = AssocList_Append(out, key_str, val);
+        Py_DECREF(key_str);
+        if (status < 0) goto error;
+    }
+    Py_DECREF(seen);
+    Py_DECREF(items);
+    return out;
+
+error:
+    Py_XDECREF(seen);
+    AssocList_Free(out);
+    Py_DECREF(items);
+    return NULL;
+}
+
 static int
 json_encode_and_free_assoclist(EncoderState *self, AssocList *list) {
     if (list == NULL) return -1;
 
     int status = -1;
-
-    AssocList_Sort(list);
 
     if (Py_EnterRecursiveCall(" while serializing an object")) goto cleanup2;
 
@@ -16130,7 +16195,9 @@ json_encode_dict(EncoderState *self, PyObject *obj)
     int status = -1;
 
     if (MS_UNLIKELY(self->sort_keys)) {
-        return json_encode_and_free_assoclist(self, AssocList_FromDict(obj));
+        return json_encode_and_free_assoclist(
+            self, AssocList_FromDict(self, obj)
+        );
     }
 
     if (ms_write(self, "{", 1) < 0) return -1;

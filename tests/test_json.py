@@ -4093,6 +4093,111 @@ class TestRemainingCPaths:
         p = WithDict({"b": 1, "a": 2})
         assert p.struct_dump(sort_keys=True) == {"d": {"a": 2, "b": 1}}
 
+    @pytest.mark.parametrize(
+        "key, rendered",
+        [
+            (2, "2"),
+            (10, "10"),
+            (-1, "-1"),
+            (1.5, "1.5"),
+            (Decimal("2.50"), "2.50"),
+            (uuid.UUID(int=1), "00000000-0000-0000-0000-000000000001"),
+            (b"a", "YQ=="),
+            (pathlib.PurePosixPath("/x"), "/x"),
+            (ipaddress.IPv4Address("1.2.3.4"), "1.2.3.4"),
+            (datetime.date(2020, 1, 2), "2020-01-02"),
+            (datetime.time(3, 4, 5), "03:04:05"),
+            (
+                datetime.datetime(2020, 1, 2, 3, 4, 5),
+                "2020-01-02T03:04:05",
+            ),
+            (datetime.timedelta(seconds=90), "PT90S"),
+        ],
+    )
+    def test_sort_keys_stringifies_non_str_keys(self, key, rendered):
+        expected = ('{"' + rendered + '":"v"}').encode()
+        assert _json_encode({key: "v"}, sort_keys=True) == expected
+
+    def test_sort_keys_stringifies_enum_keys(self):
+        from enum import Enum
+
+        class StrValued(str, Enum):
+            A = "a"
+
+        class IntValued(int, Enum):
+            ONE = 1
+
+        assert _json_encode({StrValued.A: "v"}, sort_keys=True) == b'{"a":"v"}'
+        assert _json_encode({IntValued.ONE: "v"}, sort_keys=True) == b'{"1":"v"}'
+
+    def test_sort_keys_orders_by_original_keys(self):
+        assert _json_encode({2: "b", 10: "a", 1: "c"}, sort_keys=True) == (
+            b'{"1":"c","2":"b","10":"a"}'
+        )
+        assert _json_encode({2: "b", 1.5: "a"}, sort_keys=True) == (
+            b'{"1.5":"a","2":"b"}'
+        )
+
+    def test_sort_keys_orders_extended_key_types(self):
+        from enum import Enum
+
+        class Rank(str, Enum):
+            LOW = "low"
+            HIGH = "high"
+
+        assert _json_encode(
+            {Decimal("10"): "b", Decimal("2"): "a"}, sort_keys=True
+        ) == b'{"2":"a","10":"b"}'
+        assert _json_encode(
+            {uuid.UUID(int=10): "b", uuid.UUID(int=2): "a"}, sort_keys=True
+        ) == (
+            b'{"00000000-0000-0000-0000-000000000002":"a",'
+            b'"00000000-0000-0000-0000-00000000000a":"b"}'
+        )
+        assert _json_encode(
+            {Rank.HIGH: "b", Rank.LOW: "a"}, sort_keys=True
+        ) == b'{"high":"b","low":"a"}'
+        assert _json_encode(
+            {
+                datetime.datetime(2020, 1, 2): "b",
+                datetime.datetime(2020, 1, 1): "a",
+            },
+            sort_keys=True,
+        ) == (
+            b'{"2020-01-01T00:00:00":"a","2020-01-02T00:00:00":"b"}'
+        )
+
+    def test_sort_keys_mixed_incomparable_keys_raise_type_error(self):
+        with pytest.raises(
+            TypeError, match="not supported between instances"
+        ):
+            _json_encode({1: "int", "1": "str"}, sort_keys=True)
+
+    def test_sort_keys_uuid_as_hex_key(self):
+        key = uuid.UUID(int=1)
+        assert _json_encode({key: "v"}, sort_keys=True, uuid_as_hex=True) == (
+            b'{"00000000000000000000000000000001":"v"}'
+        )
+
+    @pytest.mark.parametrize(
+        "key, rendered",
+        [(float("inf"), "inf"), (float("-inf"), "-inf")],
+    )
+    def test_sort_keys_nonfinite_float_keys(self, key, rendered):
+        expected = ('{"' + rendered + '":"v"}').encode()
+        assert _json_encode({key: "v"}, sort_keys=True) == expected
+
+    def test_sort_keys_rejects_stringified_key_collision(self):
+        nan1, nan2 = float("nan"), float("nan")
+        with pytest.raises(
+            structtype.SerializationError,
+            match=r"Duplicate JSON object key 'nan'",
+        ):
+            _json_encode({nan1: "a", nan2: "b"}, sort_keys=True)
+
+    def test_unsorted_json_allows_stringified_key_collision(self):
+        assert _json_encode({1: "int", "1": "str"}) == b'{"1":"int","1":"str"}'
+
     def test_decimal_as_number_struct_dump_json(self):
         class WithDecimal(Struct):
             v: Decimal

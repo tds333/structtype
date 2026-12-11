@@ -1087,8 +1087,16 @@ Struct instances are encoded to JSON using ``struct_dump_json()``:
     b'{"name":"alice","groups":[],"email":null}'
 
 Both ``struct_dump_json`` and ``struct_dump`` accept a ``sort_keys`` parameter
-(default ``False``). When True, object keys are sorted alphabetically in the
-output.
+(default ``False``). When True, object keys are sorted like
+``json.dumps(..., sort_keys=True)``: the **original Python keys** are compared,
+so numeric keys sort numerically (``2`` before ``10``), strings sort
+lexicographically, and datetimes sort chronologically. ``struct_dump_json``
+stringifies supported non-``str`` keys (the same key types the unsorted encoder
+accepts) only for output. Keys of incomparable types raise ``TypeError``, as in
+``json.dumps``. If two keys still render to the same name (for example two
+distinct ``nan`` keys), ``struct_dump_json`` raises ``SerializationError``
+because JSON object names should be unique. The unsorted encoder still emits
+such duplicate names, as before.
 
 For encoding non-struct objects, ``StructAdapter`` can be used:
 
@@ -1464,8 +1472,12 @@ several configuration options:
   False. When the input is a non-dict object, matching accepts both the Python
   field name and the alias; dict/JSON input matches by alias only.
 
-- ``sort_keys``: `struct_dump` and `struct_dump_json`. If True, object keys are
-  sorted alphabetically in the output. The default is False.
+- ``sort_keys``: `struct_dump` and `struct_dump_json`. If True, the original
+  Python keys are sorted, like `json.dumps(sort_keys=True)`: numeric keys
+  numerically, strings lexicographically. `struct_dump_json` stringifies
+  supported non-`str` keys for output; incomparable key types raise
+  `TypeError`, and colliding rendered names raise `SerializationError`. The
+  default is False.
 
 Custom types — types other than those :doc:`natively supported
 <supported-types>` — are handled by implementing the ``struct_dump`` /
