@@ -2619,20 +2619,9 @@ static PyTypeObject Serializer_Type = UNARY_META_TYPE(
     "structtype._core.Serializer", Serializer__doc__
 );
 
-/* Exact-base Validator/Serializer instances use their stored callable
- * directly; subclasses are called through tp_call so their __call__ override
- * is honored, matching Constraint dispatch. */
-static MS_INLINE PyObject *
-ms_call_validator(PyObject *validator, PyObject *value) {
-    if (Py_TYPE(validator) == &Validator_Type) {
-        UnaryMeta *meta = (UnaryMeta *)validator;
-        if (meta->_fn != NULL) {
-            return PyObject_CallOneArg(meta->_fn, value);
-        }
-    }
-    return PyObject_CallOneArg(validator, value);
-}
-
+/* Exact-base Serializer instances use their stored callable directly;
+ * subclasses are called through tp_call so their __call__ override is
+ * honored, matching Constraint dispatch. */
 static MS_INLINE PyObject *
 ms_call_serializer(PyObject *serializer, PyObject *value) {
     if (Py_TYPE(serializer) == &Serializer_Type) {
@@ -5569,7 +5558,7 @@ typedef struct {
     double c_float_max;
     double c_float_multiple_of;
     PyObject *c_str_search;
-    PyObject *validator_obj;  /* the Validator instance, or NULL */
+    PyObject *validator_obj;  /* Validator _fn, subclass instance, or NULL */
     PyObject *user_constr_callable;  /* owned: `_fn` of an exact-base `Constraint` (dispatch skips tp_call), or the instance for Python subclasses; NULL if unregistered */
     Py_ssize_t c_str_min_length;
     Py_ssize_t c_str_max_length;
@@ -5706,8 +5695,17 @@ typenode_collect_constraints(
             return -1;
         }
         if (constraints->validator != NULL) {
-            state->types |= MS_CONSTR_VALIDATOR;
-            state->validator_obj = Py_NewRef(constraints->validator);
+            if (Py_TYPE(constraints->validator) == &Validator_Type) {
+                UnaryMeta *meta = (UnaryMeta *)constraints->validator;
+                if (meta->_fn != NULL) {
+                    state->types |= MS_CONSTR_VALIDATOR;
+                    state->validator_obj = Py_NewRef(meta->_fn);
+                }
+            }
+            else {
+                state->types |= MS_CONSTR_VALIDATOR;
+                state->validator_obj = Py_NewRef(constraints->validator);
+            }
         }
     }
 
@@ -12664,7 +12662,7 @@ ms_decode_custom(PyObject *obj, TypeNode* type, PathNode *path) {
                 return NULL;
             }
             if (!is_inst) {
-                PyObject *temp = ms_call_validator(validator, out);
+                PyObject *temp = PyObject_CallOneArg(validator, out);
                 Py_DECREF(out);
                 if (temp == NULL) {
                     ms_maybe_wrap_validation_error(path);
@@ -17503,7 +17501,7 @@ json_decode_dict_key_fallback(
         if (validator != NULL) {
             PyObject *out = ms_unicode_from_view(view, size, is_ascii);
             if (out == NULL) return NULL;
-            PyObject *key = ms_call_validator(validator, out);
+            PyObject *key = PyObject_CallOneArg(validator, out);
             Py_DECREF(out);
             if (key == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -18936,7 +18934,7 @@ json_decode(
         }
         PyObject *validator = TypeNode_get_validator(type);
         if (validator != NULL) {
-            PyObject *temp = ms_call_validator(validator, obj);
+            PyObject *temp = PyObject_CallOneArg(validator, obj);
             Py_DECREF(obj);
             if (temp == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -22267,7 +22265,7 @@ validate_obj(
                 }
                 PyObject *validator = TypeNode_get_validator(type);
                 if (validator != NULL) {
-                    PyObject *temp = ms_call_validator(validator, obj);
+                    PyObject *temp = PyObject_CallOneArg(validator, obj);
                     if (temp == NULL) {
                         ms_maybe_wrap_validation_error(path);
                         return NULL;
