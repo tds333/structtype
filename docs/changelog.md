@@ -38,6 +38,8 @@
   now raises `SerializationError` instead of silently truncating it.
 - Encoding a datetime or time whose `tzinfo` offset is not strictly between
   -24 and +24 hours now raises `SerializationError` instead of emitting `Z`.
+- Offsets that round to ±24:00 now clamp to ±23:59 instead of wrapping to `Z`
+  (which was a 24-hour error).
 
 ## 0.16.0 (2026-11-15)
 

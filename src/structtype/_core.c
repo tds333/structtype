@@ -13712,7 +13712,9 @@ ms_encode_time_parts(
             );
             return -1;
         }
-        if (MS_LIKELY(offset_secs == 0)) {
+        if (MS_LIKELY(
+            offset_days == 0 && offset_secs == 0 && offset_micros == 0
+        )) {
             *p++ = 'Z';
         }
         else {
@@ -13732,10 +13734,14 @@ ms_encode_time_parts(
                 if (offset_min == 60) {
                     offset_min = 0;
                     offset_hour++;
-                    if (offset_hour == 24) {
-                        offset_hour = 0;
-                    }
                 }
+            }
+            /* Rounding up at the 24h boundary yields +24:00/-24:00, which
+             * RFC 3339 (and our decoder) reject. Clamp to ±23:59 instead of
+             * wrapping to 0 and silently encoding a 24h error as `Z`. */
+            if (MS_UNLIKELY(offset_hour >= 24)) {
+                offset_hour = 23;
+                offset_min = 59;
             }
             if (offset_hour == 0 && offset_min == 0) {
                 *p++ = 'Z';
