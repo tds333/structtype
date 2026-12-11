@@ -14,6 +14,9 @@
 - A `ValidationError` raised by a `Validator`, `Constraint`, or
   `__post_init__` hook is now rewrapped with the failing field path; the
   original exception is available as `__cause__`.
+- `Validator` and `Serializer` are now subclassable with a working
+  `__call__` override, matching `Constraint` dispatch. Exact-base instances
+  keep the direct-callable fast path.
 - Type stubs: `Constraint.__call__` is now positional-only, matching the
   runtime, and `__rich_repr__()` is exposed on `Validator`, `Serializer`, and
   all constraint types.

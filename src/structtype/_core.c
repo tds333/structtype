@@ -2385,7 +2385,7 @@ static PyTypeObject Field_Type = {
 #define MS_TIME_GET_TZINFO(o) PyDateTime_TIME_GET_TZINFO(o)
 
 /*************************************************************************
- * Validator, Serializer, and Codec                                      *
+ * Validator and Serializer                                              *
  *************************************************************************/
 
 static PyTypeObject Validator_Type;
@@ -2619,44 +2619,30 @@ static PyTypeObject Serializer_Type = UNARY_META_TYPE(
     "structtype._core.Serializer", Serializer__doc__
 );
 
-/*************************************************************************
- * Internal Codec                                                        *
- *************************************************************************/
-
-/* TypeNode detail combining the decode and encode callables for one type.
- * Not exposed to Python. */
-typedef struct {
-    PyObject_HEAD
-    PyObject *load;
-    PyObject *dump;
-} Codec;
-
-static PyTypeObject Codec_Type;
-
-static PyObject *
-Codec_New(PyObject *load, PyObject *dump) {
-    Codec *self = PyObject_New(Codec, &Codec_Type);
-    if (self == NULL) return NULL;
-    self->load = Py_XNewRef(load);
-    self->dump = Py_XNewRef(dump);
-    return (PyObject *)self;
+/* Exact-base Validator/Serializer instances use their stored callable
+ * directly; subclasses are called through tp_call so their __call__ override
+ * is honored, matching Constraint dispatch. */
+static MS_INLINE PyObject *
+ms_call_validator(PyObject *validator, PyObject *value) {
+    if (Py_TYPE(validator) == &Validator_Type) {
+        UnaryMeta *meta = (UnaryMeta *)validator;
+        if (meta->_fn != NULL) {
+            return PyObject_CallOneArg(meta->_fn, value);
+        }
+    }
+    return PyObject_CallOneArg(validator, value);
 }
 
-static void
-Codec_dealloc(Codec *self) {
-    Py_XDECREF(self->load);
-    Py_XDECREF(self->dump);
-    PyObject_Free(self);
+static MS_INLINE PyObject *
+ms_call_serializer(PyObject *serializer, PyObject *value) {
+    if (Py_TYPE(serializer) == &Serializer_Type) {
+        UnaryMeta *meta = (UnaryMeta *)serializer;
+        if (meta->_fn != NULL) {
+            return PyObject_CallOneArg(meta->_fn, value);
+        }
+    }
+    return PyObject_CallOneArg(serializer, value);
 }
-
-static PyTypeObject Codec_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "structtype._core.Codec",
-    .tp_basicsize = sizeof(Codec),
-    .tp_itemsize = 0,
-    .tp_dealloc = (destructor)Codec_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-};
 
 /*************************************************************************
  * Constraint                                                             *
@@ -4592,10 +4578,10 @@ AssocList_Sort(AssocList* list) {
 #define MS_CN_MAP_CONSTRS   (MS_CN_MAP_MIN_LENGTH | MS_CN_MAP_MAX_LENGTH)
 #define MS_CN_TIME_CONSTRS  (MS_CN_TZ_AWARE | MS_CN_TZ_NAIVE)
 
-/* Flags in the `types` mask that aren't type identity: a codec,
+/* Flags in the `types` mask that aren't type identity: a Validator,
  * a base/user `Constraint` hook, and the presence of a side `ConstraintNode`. */
 #define MS_HAS_CONSTR               (1ull << 41)
-#define MS_CONSTR_CODEC             (1ull << 61)
+#define MS_CONSTR_VALIDATOR         (1ull << 61)
 /* Base/user `Constraint` instances; the instance itself is stored in details */
 #define MS_CONSTR_USER              (1ull << 62)
 /* Extra flag bit, used by TypedDict/dataclass implementations */
@@ -4658,7 +4644,7 @@ AssocList_Sort(AssocList* list) {
 #define SLOT_06 MS_ANY_DICT
 #define SLOT_07 (MS_TYPE_LIST | MS_TYPE_VARTUPLE | MS_TYPE_SET | MS_TYPE_FROZENSET)
 
-/* Main-node object detail slots (before the codec). */
+/* Main-node object detail slots (before the Validator). */
 #define MS_TYPE_OBJ_SLOTS (SLOT_00 | SLOT_01 | SLOT_02 | SLOT_03 | SLOT_04)
 
 typedef union TypeDetail {
@@ -4762,7 +4748,7 @@ typedef struct {
     PyObject *match_args;
     PyObject *rename;
     PyObject *post_init;
-    PyObject *struct_field_codecs;  /* tuple of per-field {type: dump} dicts, or NULL */
+    PyObject *struct_field_codecs;  /* tuple of per-field {type: Serializer} dicts, or NULL */
     Py_ssize_t hash_offset;  /* 0 for no caching, otherwise offset */
     int8_t frozen;
     int8_t order;
@@ -5006,8 +4992,8 @@ ms_ip_error_fmt(PyObject *cls) {
 }
 
 static MS_INLINE PyObject *
-TypeNode_get_codec(TypeNode *type) {
-    /* The codec is packed after the type-specific object details. */
+TypeNode_get_validator(TypeNode *type) {
+    /* The Validator is packed after the type-specific object details. */
     Py_ssize_t i = ms_popcount(type->types & MS_TYPE_OBJ_SLOTS);
     return type->details[i].pointer;
 }
@@ -5015,8 +5001,8 @@ TypeNode_get_codec(TypeNode *type) {
 static MS_INLINE PyObject *
 TypeNode_get_user_constraint(TypeNode *type) {
     /* The base/user `Constraint` packs after the object details and an
-     * optional codec. */
-    Py_ssize_t i = ms_popcount(type->types & (MS_TYPE_OBJ_SLOTS | MS_CONSTR_CODEC));
+     * optional Validator. */
+    Py_ssize_t i = ms_popcount(type->types & (MS_TYPE_OBJ_SLOTS | MS_CONSTR_VALIDATOR));
     return type->details[i].pointer;
 }
 
@@ -5129,7 +5115,7 @@ TypeNode_get_namedtuple_info(TypeNode *type) {
 static MS_INLINE void
 TypeNode_get_dict(TypeNode *type, TypeNode **key, TypeNode **val) {
     Py_ssize_t i = ms_popcount(
-        type->types & (MS_TYPE_OBJ_SLOTS | MS_CONSTR_CODEC | MS_CONSTR_USER)
+        type->types & (MS_TYPE_OBJ_SLOTS | MS_CONSTR_VALIDATOR | MS_CONSTR_USER)
     );
     *key = type->details[i].pointer;
     *val = type->details[i + 1].pointer;
@@ -5139,7 +5125,7 @@ static MS_INLINE TypeNode *
 TypeNode_get_array(TypeNode *type) {
     Py_ssize_t i = ms_popcount(
         type->types & (
-            MS_TYPE_OBJ_SLOTS | MS_CONSTR_CODEC | MS_CONSTR_USER | MS_ANY_DICT
+            MS_TYPE_OBJ_SLOTS | MS_CONSTR_VALIDATOR | MS_CONSTR_USER | MS_ANY_DICT
         )
     );
     return type->details[i].pointer;
@@ -5149,7 +5135,7 @@ static MS_INLINE void
 TypeNode_get_fixtuple(TypeNode *type, Py_ssize_t *offset, Py_ssize_t *size) {
     Py_ssize_t i = ms_popcount(
         type->types & (
-            MS_TYPE_OBJ_SLOTS | MS_CONSTR_CODEC | MS_CONSTR_USER | MS_ANY_DICT
+            MS_TYPE_OBJ_SLOTS | MS_CONSTR_VALIDATOR | MS_CONSTR_USER | MS_ANY_DICT
         )
     );
     *size = type->details[i].py_ssize_t;
@@ -5339,7 +5325,7 @@ TypeNode_get_traverse_ranges(
     /* Custom types cannot share a union with anything except `None` */
     if (type->types & (MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC)) {
         n_obj = 1;
-        if (type->types & MS_CONSTR_CODEC) {
+        if (type->types & MS_CONSTR_VALIDATOR) {
             n_obj += 1;
         }
         if (type->types & MS_CONSTR_USER) {
@@ -5357,7 +5343,7 @@ TypeNode_get_traverse_ranges(
                 MS_TYPE_ENUM | MS_TYPE_STRLITERAL |
                 MS_TYPE_TYPEDDICT | MS_TYPE_DATACLASS |
                 MS_TYPE_NAMEDTUPLE |
-                MS_CONSTR_USER | MS_CONSTR_CODEC
+                MS_CONSTR_USER | MS_CONSTR_VALIDATOR
             )
         );
         /* Number of typenode details */
@@ -5374,7 +5360,7 @@ TypeNode_get_traverse_ranges(
     else {
         /* `Any` can still carry a user constraint (and, defensively, a
          * codec) as a plain object detail. */
-        n_obj = ms_popcount(type->types & (MS_CONSTR_USER | MS_CONSTR_CODEC));
+        n_obj = ms_popcount(type->types & (MS_CONSTR_USER | MS_CONSTR_VALIDATOR));
     }
     *n_objects = n_obj;
     *n_typenode = n_type;
@@ -5390,7 +5376,7 @@ TypeNode_get_constraints(TypeNode *type) {
     if (!(type->types & MS_HAS_CONSTR)) return NULL;
     if (MS_LIKELY(!(type->types & (
             MS_TYPE_OBJ_SLOTS | MS_ANY_DICT | SLOT_07 | MS_TYPE_FIXTUPLE |
-            MS_CONSTR_CODEC | MS_CONSTR_USER
+            MS_CONSTR_VALIDATOR | MS_CONSTR_USER
         )))) {
         return (ConstraintNode *)type->details[0].pointer;
     }
@@ -5583,7 +5569,7 @@ typedef struct {
     double c_float_max;
     double c_float_multiple_of;
     PyObject *c_str_search;
-    PyObject *codec_obj;  /* internal Codec with load/dump, or NULL */
+    PyObject *validator_obj;  /* the Validator instance, or NULL */
     PyObject *user_constr_callable;  /* owned: `_fn` of an exact-base `Constraint` (dispatch skips tp_call), or the instance for Python subclasses; NULL if unregistered */
     Py_ssize_t c_str_min_length;
     Py_ssize_t c_str_max_length;
@@ -5719,17 +5705,9 @@ typenode_collect_constraints(
             );
             return -1;
         }
-        PyObject *load = NULL, *dump = NULL;
         if (constraints->validator != NULL) {
-            load = ((UnaryMeta *)constraints->validator)->_fn;
-        }
-        if (constraints->serializer != NULL) {
-            dump = ((UnaryMeta *)constraints->serializer)->_fn;
-        }
-        if (load != NULL || dump != NULL) {
-            state->types |= MS_CONSTR_CODEC;
-            state->codec_obj = Codec_New(load, dump);
-            if (state->codec_obj == NULL) return -1;
+            state->types |= MS_CONSTR_VALIDATOR;
+            state->validator_obj = Py_NewRef(constraints->validator);
         }
     }
 
@@ -5922,7 +5900,7 @@ typenode_from_collect_state(TypeNodeCollectState *state) {
             MS_TYPE_NAMEDTUPLE |
             MS_ANY_DICT |
             MS_TYPE_LIST | MS_TYPE_SET | MS_TYPE_FROZENSET | MS_TYPE_VARTUPLE |
-            MS_CONSTR_CODEC |
+            MS_CONSTR_VALIDATOR |
             MS_CONSTR_USER
         )
     );
@@ -6023,9 +6001,9 @@ typenode_from_collect_state(TypeNodeCollectState *state) {
         if (info == NULL) goto error;
         out->details[e_ind++].pointer = info;
     }
-    if (state->types & MS_CONSTR_CODEC) {
-        Py_INCREF(state->codec_obj);
-        out->details[e_ind++].pointer = state->codec_obj;
+    if (state->types & MS_CONSTR_VALIDATOR) {
+        Py_INCREF(state->validator_obj);
+        out->details[e_ind++].pointer = state->validator_obj;
     }
     if (state->types & MS_CONSTR_USER) {
         Py_INCREF(state->user_constr_callable);
@@ -6174,7 +6152,7 @@ typenode_collect_check_invariants(TypeNodeCollectState *state) {
     if (
         state->custom_obj != NULL &&
         state->types & ~(MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC | MS_TYPE_NONE |
-                         MS_CONSTR_CODEC | MS_CONSTR_USER)
+                         MS_CONSTR_VALIDATOR | MS_CONSTR_USER)
     ) {
         PyErr_Format(
             PyExc_TypeError,
@@ -6821,7 +6799,7 @@ typenode_collect_clear_state(TypeNodeCollectState *state) {
     Py_CLEAR(state->literal_str_values);
     Py_CLEAR(state->literal_str_lookup);
     Py_CLEAR(state->c_str_search);
-    Py_CLEAR(state->codec_obj);
+    Py_CLEAR(state->validator_obj);
     Py_CLEAR(state->user_constr_callable);
     state->constr_mask = 0;
 }
@@ -6880,7 +6858,7 @@ typenode_origin_args_metadata(
                 if (metadata == NULL) goto error;
                 for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(metadata); i++) {
                     PyObject *annot = PyTuple_GET_ITEM(metadata, i);
-                    if (Py_TYPE(annot) == &Validator_Type) {
+                    if (PyObject_TypeCheck(annot, (PyTypeObject *)&Validator_Type)) {
                         if (constraints->validator != NULL) {
                             PyErr_Format(
                                 PyExc_TypeError,
@@ -6901,12 +6879,9 @@ typenode_origin_args_metadata(
                             Py_DECREF(metadata);
                             goto error;
                         }
-                        if (((UnaryMeta *)annot)->_fn == NULL) {
-                            continue;
-                        }
                         constraints->validator = annot;
                     }
-                    else if (Py_TYPE(annot) == &Serializer_Type) {
+                    else if (PyObject_TypeCheck(annot, (PyTypeObject *)&Serializer_Type)) {
                         if (constraints->serializer != NULL) {
                             PyErr_Format(
                                 PyExc_TypeError,
@@ -6926,9 +6901,6 @@ typenode_origin_args_metadata(
                             );
                             Py_DECREF(metadata);
                             goto error;
-                        }
-                        if (((UnaryMeta *)annot)->_fn == NULL) {
-                            continue;
                         }
                         constraints->serializer = annot;
                     }
@@ -8409,13 +8381,17 @@ done:
     return out;
 }
 
-/* Add `dump` for `base_type` to a per-field Serializer map, erroring when the
- * same base type is registered with a different `dump` within one field. */
+/* Add a `Serializer` for `base_type` to a per-field dump map, erroring when
+ * the same base type is registered with a different serializer. */
 static int
-codec_map_set(PyObject *codecs, PyObject *base_type, PyObject *dump, PyObject *ctx) {
+codec_map_set(
+    PyObject *codecs, PyObject *base_type, PyObject *serializer, PyObject *ctx
+) {
     PyObject *existing = PyDict_GetItem(codecs, base_type);
     if (existing != NULL) {
-        if (existing != dump) {
+        int equal = PyObject_RichCompareBool(existing, serializer, Py_EQ);
+        if (equal < 0) return -1;
+        if (!equal) {
             PyErr_Format(
                 PyExc_TypeError,
                 "`Serializer` codecs for type `%R` conflict within a "
@@ -8426,7 +8402,7 @@ codec_map_set(PyObject *codecs, PyObject *base_type, PyObject *dump, PyObject *c
         }
         return 0;
     }
-    return PyDict_SetItem(codecs, base_type, dump);
+    return PyDict_SetItem(codecs, base_type, serializer);
 }
 
 /* Resolve the codec-map key for one Serializer target type.  Keys are matched
@@ -8618,7 +8594,7 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     goto error;
                 }
             }
-            else if (Py_TYPE(item) == &Validator_Type) {
+            else if (PyObject_TypeCheck(item, (PyTypeObject *)&Validator_Type)) {
                 n_validator_annotations++;
                 if (n_validator_annotations > 1) {
                     PyErr_Format(
@@ -8650,7 +8626,7 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     goto error;
                 }
             }
-            else if (Py_TYPE(item) == &Serializer_Type) {
+            else if (PyObject_TypeCheck(item, (PyTypeObject *)&Serializer_Type)) {
                 n_serializers++;
                 if (n_serializers > 1) {
                     PyErr_Format(
@@ -8663,16 +8639,12 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     Py_DECREF(origin);
                     goto error;
                 }
-                PyObject *dump = ((UnaryMeta *)item)->_fn;
                 if (codec_require_concrete_type(
                         "`Serializer`", origin, mod
                     ) < 0) {
                     Py_DECREF(metadata);
                     Py_DECREF(origin);
                     goto error;
-                }
-                if (dump == NULL && ms_is_single_custom_type(origin, mod)) {
-                    continue;
                 }
                 if (!ms_is_single_custom_type(origin, mod)) {
                     PyErr_Format(
@@ -8685,17 +8657,15 @@ codec_walk_annotation(PyObject *ann, PyObject *codecs, StructspecState *mod, PyO
                     Py_DECREF(origin);
                     goto error;
                 }
-                if (dump != NULL) {
-                    /* Keys are normalized to the runtime class (via
-                     * codec_member_key) so codecs_lookup() can match. */
-                    PyObject *codec_key = codec_member_key(origin, mod);
-                    int rc = codec_map_set(codecs, codec_key, dump, ctx);
-                    Py_DECREF(codec_key);
-                    if (rc < 0) {
-                        Py_DECREF(metadata);
-                        Py_DECREF(origin);
-                        goto error;
-                    }
+                /* Keys are normalized to the runtime class (via
+                 * codec_member_key) so codecs_lookup() can match. */
+                PyObject *codec_key = codec_member_key(origin, mod);
+                int rc = codec_map_set(codecs, codec_key, item, ctx);
+                Py_DECREF(codec_key);
+                if (rc < 0) {
+                    Py_DECREF(metadata);
+                    Py_DECREF(origin);
+                    goto error;
                 }
             }
             else if (PyObject_TypeCheck(item, (PyTypeObject *)&Constraint_Type)) {
@@ -12165,7 +12135,7 @@ found_val:
 
 typedef struct EncoderState {
     StructspecState *mod;          /* module reference */
-    PyObject *codecs;           /* current per-field {type: dump} map, or NULL */
+    PyObject *codecs;           /* current per-field {type: Serializer} map, or NULL */
     bool decimal_as_number;     /* encode Decimal as JSON number instead of string */
     bool uuid_as_hex;           /* encode UUID as hex string instead of canonical */
     bool sort_keys;
@@ -12684,9 +12654,9 @@ ms_decode_custom(PyObject *obj, TypeNode* type, PathNode *path) {
 
     /* Validator (Annotated[X, Validator(...)]) takes precedence over the
      * protocol fallback chain, but only when the value isn't already the type. */
-    if (type->types & MS_CONSTR_CODEC) {
-        Codec *codec = (Codec *)TypeNode_get_codec(type);
-        if (codec->load != NULL) {
+    if (type->types & MS_CONSTR_VALIDATOR) {
+        PyObject *validator = TypeNode_get_validator(type);
+        if (validator != NULL) {
             int is_inst = PyObject_IsInstance(out, custom_cls);
             if (is_inst < 0) {
                 Py_DECREF(out);
@@ -12694,7 +12664,7 @@ ms_decode_custom(PyObject *obj, TypeNode* type, PathNode *path) {
                 return NULL;
             }
             if (!is_inst) {
-                PyObject *temp = PyObject_CallOneArg(codec->load, out);
+                PyObject *temp = ms_call_validator(validator, out);
                 Py_DECREF(out);
                 if (temp == NULL) {
                     ms_maybe_wrap_validation_error(path);
@@ -15959,7 +15929,7 @@ json_encode_dict_key_noinline(EncoderState *self, PyObject *obj) {
     if (self->codecs != NULL) {
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
-            PyObject *temp = PyObject_CallOneArg(dump, obj);
+            PyObject *temp = ms_call_serializer(dump, obj);
             if (temp == NULL) {
                 ms_maybe_wrap_serialization_error();
                 return -1;
@@ -16380,7 +16350,7 @@ json_encode_uncommon(EncoderState *self, PyTypeObject *type, PyObject *obj) {
     if (self->codecs != NULL) {
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
-            PyObject *temp = PyObject_CallOneArg(dump, obj);
+            PyObject *temp = ms_call_serializer(dump, obj);
             if (temp == NULL) {
                 ms_maybe_wrap_serialization_error();
                 return -1;
@@ -17523,17 +17493,17 @@ json_decode_dict_key_fallback(
     JSONDecoderState *self,
     const char *view, Py_ssize_t size, bool is_ascii, TypeNode *type, PathNode *path
 ) {
-    /* Codec with `load` on a non-custom key type takes over: the key
+    /* Validator on a non-custom key type takes over: the key
      * string is handed to `load` (the user constraint is applied by the
      * caller, `json_decode_dict_key`). */
-    if (MS_UNLIKELY(type->types & MS_CONSTR_CODEC) &&
+    if (MS_UNLIKELY(type->types & MS_CONSTR_VALIDATOR) &&
         !(type->types & (MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC)))
     {
-        Codec *codec = (Codec *)TypeNode_get_codec(type);
-        if (codec->load != NULL) {
+        PyObject *validator = TypeNode_get_validator(type);
+        if (validator != NULL) {
             PyObject *out = ms_unicode_from_view(view, size, is_ascii);
             if (out == NULL) return NULL;
-            PyObject *key = PyObject_CallOneArg(codec->load, out);
+            PyObject *key = ms_call_validator(validator, out);
             Py_DECREF(out);
             if (key == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -18953,7 +18923,7 @@ json_decode(
      * then apply the load callback so it can transform the value before
      * any type-specific logic. */
     if (MS_UNLIKELY(
-        (type->types & MS_CONSTR_CODEC) &&
+        (type->types & MS_CONSTR_VALIDATOR) &&
         !(type->types & (MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC))
     )) {
         TypeNode type_any = {MS_TYPE_ANY};
@@ -18964,9 +18934,9 @@ json_decode(
         if (obj == Py_None && (type->types & MS_TYPE_NONE)) {
             return obj;
         }
-        Codec *codec = (Codec *)TypeNode_get_codec(type);
-        if (codec->load != NULL) {
-            PyObject *temp = PyObject_CallOneArg(codec->load, obj);
+        PyObject *validator = TypeNode_get_validator(type);
+        if (validator != NULL) {
+            PyObject *temp = ms_call_validator(validator, obj);
             Py_DECREF(obj);
             if (temp == NULL) {
                 ms_maybe_wrap_validation_error(path);
@@ -19436,7 +19406,7 @@ ms_ip_builtin_mask(PyObject *cls) {
 
 typedef struct {
     StructspecState *mod;
-    PyObject *codecs;           /* current per-field {type: dump} map, or NULL */
+    PyObject *codecs;           /* current per-field {type: Serializer} map, or NULL */
     bool str_keys;
     bool sort_keys;
     uint32_t builtin_types;
@@ -19986,7 +19956,7 @@ dump_obj_non_scalar(
     if (self->codecs != NULL) {
         PyObject *dump = codecs_lookup(self->codecs, type);
         if (dump != NULL) {
-            PyObject *temp = PyObject_CallOneArg(dump, obj);
+            PyObject *temp = ms_call_serializer(dump, obj);
             if (temp == NULL) {
                 ms_maybe_wrap_serialization_error();
                 return NULL;
@@ -22282,7 +22252,7 @@ validate_obj(
      * then validate the transformed value normally.  `struct_check_types`
      * is a pure type check and must never invoke `load`. */
     if (MS_UNLIKELY(
-        (type->types & MS_CONSTR_CODEC) &&
+        (type->types & MS_CONSTR_VALIDATOR) &&
         !self->check_types_only &&
         !(type->types & (MS_TYPE_CUSTOM | MS_TYPE_CUSTOM_GENERIC))
     )) {
@@ -22295,9 +22265,9 @@ validate_obj(
                     ms_maybe_wrap_validation_error(path);
                     return NULL;
                 }
-                Codec *codec = (Codec *)TypeNode_get_codec(type);
-                if (codec->load != NULL) {
-                    PyObject *temp = PyObject_CallOneArg(codec->load, obj);
+                PyObject *validator = TypeNode_get_validator(type);
+                if (validator != NULL) {
+                    PyObject *temp = ms_call_validator(validator, obj);
                     if (temp == NULL) {
                         ms_maybe_wrap_validation_error(path);
                         return NULL;
@@ -23177,8 +23147,6 @@ PyInit__core(void)
     if (PyType_Ready(&Validator_Type) < 0)
         return NULL;
     if (PyType_Ready(&Serializer_Type) < 0)
-        return NULL;
-    if (PyType_Ready(&Codec_Type) < 0)
         return NULL;
     if (PyType_Ready(&Constraint_Type) < 0)
         return NULL;

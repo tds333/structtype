@@ -213,3 +213,26 @@ def test_validation_error_from_constraint_gets_field_path():
 
     with pytest.raises(ValidationError, match=r"inner constraint - at `\$\.x`"):
         S.struct_validate({"x": 1})
+
+
+def test_validator_subclass_can_override_call():
+    class Upper(Validator):
+        def __call__(self, value):
+            return Custom(value.upper())
+
+    class S(Struct):
+        x: Annotated[Custom, Upper()]
+
+    assert S.struct_validate({"x": "a"}) == S(Custom("A"))
+
+
+def test_serializer_subclass_can_override_call():
+    class Prefix(Serializer):
+        def __call__(self, value):
+            return "x" + value.value
+
+    class S(Struct):
+        x: Annotated[Custom, Prefix()]
+
+    assert S(Custom("a")).struct_dump_json() == b'{"x":"xa"}'
+    assert S(Custom("a")).struct_dump() == {"x": "xa"}

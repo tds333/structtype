@@ -465,6 +465,10 @@ Unsupported dump types raise :class:`SerializationError`; unrelated API misuse
 :class:`TypeError`, and exceptions raised by user protocol methods
 (``struct_dump`` / ``model_dump``) propagate unchanged.
 
+``Validator``, ``Serializer``, and ``Constraint`` are subclassable. An
+overridden ``__call__`` is honored during decoding/encoding, matching
+``Constraint`` dispatch.
+
 
 Version
 -------
