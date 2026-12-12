@@ -16,6 +16,7 @@ import pytest
 
 import structtype
 from structtype import NODEFAULT, UNSET, Factory, Field, Struct, StructConfig
+from structtype._core import StructMeta
 
 from .utils import requires_subprocess, temp_module
 
@@ -2492,7 +2493,7 @@ class TestInspectFields:
                 structtype.fields(val)
 
     def test_fields_struct_meta(self):
-        class CustomMeta(structtype.StructMeta):
+        class CustomMeta(StructMeta):
             pass
 
         class Base(metaclass=CustomMeta):
@@ -2504,7 +2505,7 @@ class TestInspectFields:
         assert structtype.fields(Model) == ()
 
     def test_fields_struct_meta_instance(self):
-        class CustomMeta(structtype.StructMeta):
+        class CustomMeta(StructMeta):
             pass
 
         class Base(metaclass=CustomMeta):

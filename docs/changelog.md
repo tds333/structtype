@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Breaking:** `StructMeta` is no longer exported from the `structtype`
+  package. Custom metaclasses and abstract Structs are not public API; use a
+  base class with `struct_config` for configuration defaults and
+  `__init_subclass__` for behavior hooks (it runs before struct fields are
+  populated, so it cannot inspect or add fields). The metaclass remains an
+  internal implementation detail.
 - **Breaking:** exception taxonomy is now two `ValueError` subclasses:
   `ValidationError` for all decoding/validation failures (including malformed
   JSON) and `SerializationError` for encoding failures. `DecodeError` and

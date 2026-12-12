@@ -112,8 +112,6 @@ Structs
         ``warnings.filterwarnings("error", ...)`` to turn the warning into
         a hard error.
 
-.. autoclass:: StructMeta(name, bases, namespace, /)
-
 .. note::
 
    Generic ``Struct`` definitions follow the dataclass model: ``Box[int]`` is

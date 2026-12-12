@@ -521,7 +521,7 @@ class TestWideStructAliasLookup:
     def _make(nfields, **namespace):
         annotations = {f"f{i}": int for i in range(nfields)}
         namespace.setdefault("__annotations__", annotations)
-        return structtype.StructMeta("Wide", (structtype.Struct,), namespace)
+        return type("Wide", (structtype.Struct,), namespace)
 
     @pytest.mark.parametrize("nfields", [12, 13, 20, 64])
     def test_reverse_order_and_dict(self, nfields):

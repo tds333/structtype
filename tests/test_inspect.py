@@ -33,6 +33,7 @@ import pytest
 import structtype
 import structtype._inspect as mi
 from structtype import Factory, Field, NumericConstraint, StrConstraint, BytesConstraint, CollectionConstraint, TimezoneConstraint, Struct, StructConfig
+from structtype._core import StructMeta
 
 from .utils import py315_or_later_only, temp_module
 
@@ -863,7 +864,7 @@ def test_multi_type_info():
 
 
 def test_type_info_custom_base_class():
-    class CustomMeta(structtype.StructMeta):
+    class CustomMeta(StructMeta):
         pass
 
     class Base(metaclass=CustomMeta):
@@ -901,7 +902,7 @@ def test_is_struct_runtime():
     class Generated(structtype.Struct):
         x: int
 
-    class CustomMeta(structtype.StructMeta):
+    class CustomMeta(StructMeta):
         pass
 
     class CustomBase(metaclass=CustomMeta):
@@ -913,12 +914,12 @@ def test_is_struct_runtime():
     class NotStruct:
         pass
 
-    assert isinstance(type(Base(1)), structtype.StructMeta)
-    assert isinstance(type(Derived(1)), structtype.StructMeta)
-    assert isinstance(type(Generated(1)), structtype.StructMeta)
-    assert isinstance(type(Custom(1)), structtype.StructMeta)
-    assert not isinstance(type(NotStruct()), structtype.StructMeta)
-    assert not isinstance(type(object()), structtype.StructMeta)
+    assert isinstance(type(Base(1)), StructMeta)
+    assert isinstance(type(Derived(1)), StructMeta)
+    assert isinstance(type(Generated(1)), StructMeta)
+    assert isinstance(type(Custom(1)), StructMeta)
+    assert not isinstance(type(NotStruct()), StructMeta)
+    assert not isinstance(type(object()), StructMeta)
 
 
 def test_is_struct_type_runtime():
@@ -931,7 +932,7 @@ def test_is_struct_type_runtime():
     class Generated(structtype.Struct):
         x: int
 
-    class CustomMeta(structtype.StructMeta):
+    class CustomMeta(StructMeta):
         pass
 
     class CustomBase(metaclass=CustomMeta):
@@ -943,12 +944,12 @@ def test_is_struct_type_runtime():
     class NotStruct:
         pass
 
-    assert isinstance(Base, structtype.StructMeta)
-    assert isinstance(Derived, structtype.StructMeta)
-    assert isinstance(Generated, structtype.StructMeta)
-    assert isinstance(Custom, structtype.StructMeta)
-    assert not isinstance(NotStruct, structtype.StructMeta)
-    assert not isinstance(object, structtype.StructMeta)
+    assert isinstance(Base, StructMeta)
+    assert isinstance(Derived, StructMeta)
+    assert isinstance(Generated, StructMeta)
+    assert isinstance(Custom, StructMeta)
+    assert not isinstance(NotStruct, StructMeta)
+    assert not isinstance(object, StructMeta)
 
 
 def test_pydantic():

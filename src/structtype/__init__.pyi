@@ -49,7 +49,7 @@ class StructConfig(TypedDict, total=False):
         | Mapping[str, str]
     )
 
-class StructMeta(type):
+class _StructMeta(type):
     __struct_fields__: ClassVar[tuple[str, ...]]
     __struct_defaults__: ClassVar[tuple[Any, ...]]
     __struct_alias_fields__: ClassVar[tuple[str, ...]]
@@ -60,7 +60,7 @@ class StructMeta(type):
     def __struct_config__(self) -> StructConfig: ...
 
 @dataclass_transform(field_specifiers=("Field",))  # type: ignore
-class Struct(metaclass=StructMeta):
+class Struct(metaclass=_StructMeta):
     __struct_fields__: ClassVar[tuple[str, ...]]
     __struct_config__: ClassVar[StructConfig]
     struct_config: ClassVar[StructConfig]

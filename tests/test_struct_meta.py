@@ -1,4 +1,4 @@
-"""Tests for the exposed StructMeta metaclass."""
+"""Tests for the internal StructMeta metaclass."""
 
 import gc
 import re
@@ -11,7 +11,8 @@ import pytest
 from structtype._core import _json_decode, _json_encode
 
 import structtype
-from structtype import Struct, StructConfig, StructMeta
+from structtype import Struct, StructConfig
+from structtype._core import StructMeta
 
 from .utils import temp_module
 
@@ -192,9 +193,9 @@ def test_custom_meta_injects_struct_config():
         Child(1)
 
 
-def test_struct_meta_exists():
-    """Test that StructMeta is properly exposed."""
-    assert hasattr(structtype, "StructMeta")
+def test_struct_meta_not_public():
+    """StructMeta is an implementation detail, not public API."""
+    assert not hasattr(structtype, "StructMeta")
     assert isinstance(Struct, StructMeta)
     assert issubclass(StructMeta, type)
 
