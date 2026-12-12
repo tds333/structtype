@@ -105,6 +105,36 @@ automatically:
     msg2 = Message.struct_validate_json(b'{"user":{"name":"Bob"}}')
     assert msg2.user.name == "Bob"
 
+Typing protocols
+~~~~~~~~~~~~~~~~
+
+``Struct`` fields are ordinary attributes, so a Struct instance satisfies a
+structural :class:`typing.Protocol` statically. At runtime, use
+``@runtime_checkable`` on the protocol to allow :func:`isinstance` checks;
+runtime checks verify attribute presence, not attribute types. Protocols used
+as ``Struct`` field annotations must also be ``@runtime_checkable``;
+validation uses :func:`isinstance` internally and raises ``TypeError``
+otherwise.
+
+.. code-block:: python
+
+    from typing import Protocol, runtime_checkable
+    from structtype import Struct
+
+    @runtime_checkable
+    class HasX(Protocol):
+        x: int
+
+    class Point(Struct):
+        x: int
+
+    assert isinstance(Point(1), HasX)
+
+A protocol annotation is treated as a custom type: existing instances pass
+validation and encode through their ``struct_dump``, but decoding from a dict
+or JSON requires a concrete type or a :class:`Validator`. Inheriting a
+``Protocol`` alongside :class:`Struct` is not supported (metaclass conflict).
+
 Annotation escape hatch
 -----------------------
 

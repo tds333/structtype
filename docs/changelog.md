@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (2026-12-12)
 
 - **Breaking:** `StructMeta` is no longer exported from the `structtype`
   package. Custom metaclasses and abstract Structs are not public API; use a
@@ -29,6 +29,8 @@
 - `Struct.struct_validate_csv()` now honors `forbid_unknown_fields=True` and
   raises `ValidationError` for extra cells instead of silently dropping them.
   The default remains to ignore extra cells.
+- `Struct.struct_validate_csv()` now rejects non-string entries in
+  `null_values` with a clear `TypeError` instead of silently ignoring them.
 - The array-like "at most length" error now counts the tag cell and reports the
   actual length: `Expected \`array\` of at most length N, got M`.
 - Fix ISO 8601 `datetime.timedelta` decoding to round fractional seconds to the
