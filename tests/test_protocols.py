@@ -1,6 +1,9 @@
 import json
 import subprocess
 import sys
+from typing import Protocol, runtime_checkable
+
+import pytest
 
 import structtype
 from structtype._core import _json_encode
@@ -211,3 +214,74 @@ def test_external_struct_json_key_is_escaped():
             raise AttributeError(name)
 
     assert json.loads(_json_encode(External())) == {key: 1}
+
+
+@runtime_checkable
+class HasX(Protocol):
+    x: int
+
+
+class HasXNoRuntime(Protocol):
+    x: int
+
+
+class Point(structtype.Struct):
+    x: int
+
+
+class Holder(structtype.Struct):
+    struct_config = structtype.StructConfig(check_types_on_init=True)
+    value: HasX
+
+
+def test_runtime_protocol_duck_typing():
+    class NoX(structtype.Struct):
+        y: int
+
+    assert isinstance(Point(1), HasX)
+    assert not isinstance(NoX(1), HasX)
+
+
+def test_protocol_field_accepts_struct_instance():
+    holder = Holder(value=Point(1))
+    assert holder.value.x == 1
+    assert holder.struct_dump_json() == b'{"value":{"x":1}}'
+
+
+def test_protocol_field_rejects_non_matching_value():
+    class NotHasX:
+        pass
+
+    with pytest.raises(
+        structtype.ValidationError, match=r"Expected `HasX`, got `NotHasX`"
+    ):
+        Holder(value=NotHasX())
+
+
+def test_protocol_field_cannot_decode_from_dict():
+    with pytest.raises(structtype.ValidationError, match=r"Expected `HasX`, got `dict`"):
+        Holder.struct_validate_json(b'{"value":{"x":1}}')
+
+
+def test_struct_adapter_accepts_duck_typed_instance():
+    adapter = structtype.StructAdapter(HasX)
+    point = Point(1)
+    assert adapter.struct_validate(point) is point
+    with pytest.raises(structtype.ValidationError, match=r"Expected `HasX`, got `dict`"):
+        adapter.struct_validate({"x": 1})
+
+
+def test_non_runtime_protocol_field_requires_runtime_checkable():
+    class HolderNoRuntime(structtype.Struct):
+        struct_config = structtype.StructConfig(check_types_on_init=True)
+        value: HasXNoRuntime
+
+    with pytest.raises(TypeError, match="runtime_checkable"):
+        HolderNoRuntime(value=Point(1))
+
+
+def test_struct_and_protocol_inheritance_is_unsupported():
+    with pytest.raises(TypeError, match="metaclass conflict"):
+
+        class Both(structtype.Struct, HasX):
+            pass
